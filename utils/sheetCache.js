@@ -19,16 +19,20 @@ const DEFAULT_TTL_MS = Number(process.env.SHEET_CACHE_TTL_MS) || 5 * 60 * 1000;
 // Map<cacheKey, { rows, expiresAt, inflight }>
 const _cache = new Map();
 
-function cacheKey(sheetId, tabIdentifier, byGid) {
-  return `${sheetId}::${byGid ? 'gid' : 'tab'}::${tabIdentifier}`;
+function cacheKey(sheetId, tabIdentifier, byGid, { range, headers }) {
+  return `${sheetId}::${byGid ? 'gid' : 'tab'}::${tabIdentifier}::${JSON.stringify([range || '', headers ?? null])}`;
 }
 
-async function fetchSheetCsvCached(sheetId, tabIdentifier, byGid = false, ttlMs = DEFAULT_TTL_MS) {
-  const key = cacheKey(sheetId, tabIdentifier, byGid);
+async function fetchSheetCsvCached(sheetId, tabIdentifier, byGid = false, options = {}) {
+  // Keep existing callers that pass a numeric TTL working alongside query options.
+  const { ttlMs = DEFAULT_TTL_MS, force = false, range, headers } =
+    typeof options === 'number' ? { ttlMs: options } : (options || {});
+  const queryOptions = { range, headers };
+  const key = cacheKey(sheetId, tabIdentifier, byGid, queryOptions);
   const now = Date.now();
   const hit = _cache.get(key);
 
-  if (hit && hit.rows && hit.expiresAt > now) {
+  if (!force && hit && hit.rows && hit.expiresAt > now) {
     return hit.rows;
   }
 
@@ -38,7 +42,7 @@ async function fetchSheetCsvCached(sheetId, tabIdentifier, byGid = false, ttlMs 
 
   const inflight = (async () => {
     try {
-      const rows = await fetchSheetCsv(sheetId, tabIdentifier, byGid);
+      const rows = await fetchSheetCsv(sheetId, tabIdentifier, byGid, queryOptions);
       _cache.set(key, { rows, expiresAt: Date.now() + ttlMs, inflight: null });
       return rows;
     } catch (err) {
@@ -69,7 +73,11 @@ function invalidateSheetCache(sheetId = null, tabIdentifier = null, byGid = fals
     }
     return;
   }
-  _cache.delete(cacheKey(sheetId, tabIdentifier, byGid));
+  // Invalidate every range/header variant of this tab.
+  const prefix = `${sheetId}::${byGid ? 'gid' : 'tab'}::${tabIdentifier}::`;
+  for (const k of [..._cache.keys()]) {
+    if (k.startsWith(prefix)) _cache.delete(k);
+  }
 }
 
 function sheetCacheStats() {

@@ -29,12 +29,15 @@ function parseCsv(text) {
   return rows.map((r) => r.map((v) => String(v || '').trim()));
 }
 
-async function fetchSheetCsv(sheetId, tabIdentifier, byGid = false) {
+async function fetchSheetCsv(sheetId, tabIdentifier, byGid = false, { range, headers } = {}) {
   const base = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv`;
   const param = byGid
     ? `&gid=${encodeURIComponent(tabIdentifier)}`
     : `&sheet=${encodeURIComponent(tabIdentifier)}`;
-  const res = await fetch(base + param);
+  // Restrict tables with introductory rows so gviz preserves numeric-column headers.
+  const query = (range ? `&range=${encodeURIComponent(range)}` : '') +
+    (headers != null ? `&headers=${encodeURIComponent(headers)}` : '');
+  const res = await fetch(base + param + query);
   if (!res.ok) throw new Error(`Sheet fetch failed (${res.status}): ${tabIdentifier}`);
   return parseCsv(await res.text());
 }
@@ -49,6 +52,13 @@ function normalize(value) {
 function safeNum(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+// Preserve missing values separately from an actual numeric zero.
+function optionalNum(value) {
+  if (value == null || String(value).trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 const TEAM_ALIAS_MAPPINGS_RAW = {
@@ -251,6 +261,7 @@ module.exports = {
   fetchSheetCsv,
   normalize,
   safeNum,
+  optionalNum,
   getTeamAliases,
   matchesTeam,
   findMatchingTeam,

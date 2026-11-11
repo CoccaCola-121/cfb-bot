@@ -4,7 +4,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { getLatestLeagueData, getCurrentSeason, getTeamName, getTeamLogoUrl, getTeamColor } = require('../utils/data');
-const { normalize, matchesTeam, getTeamAliases, safeNum } = require('../utils/sheets');
+const { normalize, matchesTeam, getTeamAliases, safeNum, optionalNum } = require('../utils/sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
 const { getUserTeam } = require('../utils/userMap');
 
@@ -64,8 +64,9 @@ function toRecruitObjects(rows) {
 
   const nameCol   = findCol(colMap, ['name'],                  ['name']);
   const posCol    = findCol(colMap, ['pos', 'position'],       ['pos']);
-  const ovrCol    = findCol(colMap, ['ovr', 'overall', 'rtg'], ['ovr', 'overall']);
-  const potCol    = findCol(colMap, ['pot', 'potential'],      ['pot', 'potential']);
+  // Exact rating labels avoid mistaking the separate ProPotential preference for POT.
+  const ovrCol    = findCol(colMap, ['ovr', 'overall', 'rtg', 'ovr rating', 'overall rating']);
+  const potCol    = findCol(colMap, ['pot', 'potential', 'pot rating', 'potential rating']);
   const commitCol = findCol(
     colMap,
     ['committed', 'commit', 'team', 'school', 'destination', 'pledge'],
@@ -80,8 +81,8 @@ function toRecruitObjects(rows) {
         recruitId: String(row[0] || '').trim(),   // col A = overall rank in this class
         Name:      name,
         Pos:       posCol    >= 0 ? String(row[posCol]  || '').trim() : '?',
-        Ovr:       ovrCol    >= 0 ? String(row[ovrCol]  || '').trim() : '0',
-        Pot:       potCol    >= 0 ? String(row[potCol]  || '').trim() : '0',
+        Ovr:       ovrCol    >= 0 ? optionalNum(row[ovrCol]) : null,
+        Pot:       potCol    >= 0 ? optionalNum(row[potCol]) : null,
         commit:    commitCol >= 0 ? String(row[commitCol] || '').trim() : '',
       };
     })
@@ -217,7 +218,8 @@ module.exports = {
     let recruitRows, ranks247Rows;
     try {
       [recruitRows, ranks247Rows] = await Promise.all([
-        fetchSheetCsv(INFO_SHEET_ID, recruitSheetName),
+        // Row 4 is the table header; exclude the notes and star counts above it.
+        fetchSheetCsv(INFO_SHEET_ID, recruitSheetName, false, { range: 'A4:S', headers: 1 }),
         fetchRanks247(),
       ]);
     } catch (err) {
@@ -240,15 +242,15 @@ module.exports = {
         name:    r.Name,
         pos:     normalizePos(r.Pos),
         posRank: posRankMap.get(r.recruitId) || null,
-        ovr:     safeNum(r.Ovr),
-        pot:     safeNum(r.Pot),
+        ovr:     r.Ovr,
+        pot:     r.Pot,
       }))
       .sort((a, b) => {
         const ra = a.rank ?? Infinity;
         const rb = b.rank ?? Infinity;
         if (ra !== rb) return ra - rb;
-        if (b.pot !== a.pot) return b.pot - a.pot;
-        return b.ovr - a.ovr;
+        if (b.pot !== a.pot) return (b.pot ?? -1) - (a.pot ?? -1);
+        return (b.ovr ?? -1) - (a.ovr ?? -1);
       });
 
     if (!teamRecruits.length) {
@@ -263,7 +265,7 @@ module.exports = {
     const commitLines = teamRecruits.map((r) => {
       const posLabel  = r.posRank ? `${r.pos}#${r.posRank}` : r.pos;
       const rankLabel = r.rank ? `#${r.rank}` : '—';
-      return `**${rankLabel}.** ${r.name} — ${posLabel} (${r.ovr}/${r.pot})`;
+      return `**${rankLabel}.** ${r.name} — ${posLabel} (${r.ovr ?? '?'}/${r.pot ?? '?'})`;
     });
 
     let commitsField = '';
