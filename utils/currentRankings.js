@@ -11,7 +11,7 @@ const { matchesTeam } = require('./sheets');
 
 const CURRENT_RANKINGS_SHEET_ID =
   process.env.CURRENT_RANKINGS_SHEET_ID ||
-  '1aJif_Q2n6WJzwWpRCCQ-ofHoW7FfycbDnfADlAh682c';
+  '1wkDFvkKurASGuRu_QeOTyb7nfORrTFqtV0OWxnWtfxY';
 
 const CURRENT_RANKINGS_TAB =
   process.env.CURRENT_RANKINGS_TAB || 'Previous';
