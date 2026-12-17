@@ -9,8 +9,8 @@ function pairKey(tidA, tidB) {
   return tidA < tidB ? `${tidA}-${tidB}` : `${tidB}-${tidA}`;
 }
 
-function buildDivisionH2H(leagueData, divisionTeamTids, currentSeason) {
-  const tids = new Set(divisionTeamTids);
+function buildConferenceH2H(leagueData, conferenceTeamTids, currentSeason) {
+  const tids = new Set(conferenceTeamTids);
   const h2h = new Map();
 
   for (const game of leagueData.games || []) {
@@ -43,7 +43,7 @@ function keepBest(tids, score) {
   return tids.filter((tid, i) => values[i] === best);
 }
 
-function getDivisionLeaderTids(state, h2h, tids = [...state.keys()]) {
+function getConferenceLeaderTids(state, h2h, tids = [...state.keys()]) {
   if (tids.length <= 1) return [...tids];
   const tied = keepBest(tids, (tid) => {
     const team = state.get(tid);
@@ -73,31 +73,45 @@ function getDivisionLeaderTids(state, h2h, tids = [...state.keys()]) {
     const record = records.get(tid);
     return record.wins - record.losses;
   });
-  leaders = keepBest(leaders, (tid) => {
-    const team = state.get(tid);
-    return recordPct(team.divWins, team.divLosses, team.divTies);
-  });
-
   // Do not restart head-to-head after narrowing the group, or use names to
   // award a title. Later tiebreakers (e.g. strength of victory) are not modeled.
-  // These teams remain possible winners, but none has uniquely clinched.
+  // An unresolved group shares the available positions.
   return leaders;
 }
 
-function rankDivisionTeams(teams, h2h) {
-  const state = new Map(teams.map((team) => [team.tid, team]));
+// Each place uses the same group tiebreakers among teams still unranked.
+// A tie for first between two teams fills both spots. A tie for second
+// leaves the final spot open until the league applies later tiebreakers.
+function* rankGroups(state, h2h) {
   let remaining = [...state.keys()];
-  const ranked = [];
   while (remaining.length) {
-    const leaders = getDivisionLeaderTids(state, h2h, remaining);
-    const rank = ranked.length + 1;
-    // Names stabilize display order only; unresolved teams share a rank.
-    leaders.sort((a, b) => state.get(a).name.localeCompare(state.get(b).name));
-    ranked.push(...leaders.map((tid) => ({ ...state.get(tid), rank })));
+    const leaders = getConferenceLeaderTids(state, h2h, remaining);
+    yield leaders;
     const selected = new Set(leaders);
-    remaining = remaining.filter((tid) => !selected.has(tid));
+    remaining = remaining.filter(tid => !selected.has(tid));
+  }
+}
+
+function rankConferenceTeams(teams, h2h) {
+  const state = new Map(teams.map(team => [team.tid, team]));
+  const ranked = [];
+  for (const group of rankGroups(state, h2h)) {
+    const rank = ranked.length + 1;
+    // Alphabetical order is for display only.
+    group.sort((a, b) => state.get(a).name.localeCompare(state.get(b).name));
+    for (const tid of group) ranked.push({ ...state.get(tid), rank });
   }
   return ranked;
 }
 
-module.exports = { pairKey, buildDivisionH2H, getDivisionLeaderTids, rankDivisionTeams };
+function berthStatus(state, h2h, tid) {
+  let spots = 2;
+  for (const group of rankGroups(state, h2h)) {
+    if (group.includes(tid)) return group.length <= spots ? 'in' : 'tied';
+    spots -= group.length;
+    if (spots <= 0) break;
+  }
+  return 'out';
+}
+
+module.exports = { pairKey, recordPct, buildConferenceH2H, rankConferenceTeams, berthStatus };

@@ -109,7 +109,6 @@ function parseCoachCsv(rows) {
       breaches:    ni(8),
       contractYrs: ni(9),
       bowlWins:    ni(10),
-      divTitles:   ni(11),
       confTitles:  ni(12),
       playoffs:    ni(13),
       natTitles:   ni(14),
@@ -482,7 +481,6 @@ module.exports = {
           value: [
             `Nat. Titles:  ${natDisplay}`,
             `Conf. Titles: **${c.confTitles}**`,
-            `Div. Titles:  **${c.divTitles}**`,
             `Playoff App.: **${c.playoffs}**`,
             `Bowl Wins:    **${c.bowlWins}**`,
           ].join('\n'),

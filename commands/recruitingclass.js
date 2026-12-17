@@ -4,14 +4,9 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const { getLatestLeagueData, getCurrentSeason, getTeamName, getTeamLogoUrl, getTeamColor } = require('../utils/data');
-const { normalize, matchesTeam, getTeamAliases, safeNum, optionalNum } = require('../utils/sheets');
-const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
 const { getUserTeam } = require('../utils/userMap');
-
-const INFO_SHEET_ID    = process.env.NZCFL_INFO_SHEET_ID || process.env.GOOGLE_SHEET_ID || '1OwHRRfBWsZa_gk5YWXWNbb0ij1qHA8wrtbPr9nwHSdY';
-const RANKS_SHEET_ID   = process.env.NZCFL_RECRUITING_RANKS_SHEET_ID   || '1VWzSOnixaQlJBQOw6zAyKdfo_XFhPuTFKO_5noKQEq4';
-const RANKS_SHEET_NAME = process.env.NZCFL_RECRUITING_RANKS_SHEET_NAME || 'Recruiting Rankings';
-const RANKS_SHEET_GID  = process.env.NZCFL_RECRUITING_RANKS_SHEET_GID  || '';
+const { getTeamClass, RANKS_SHEET_NAME } = require('../utils/recruitingClass');
+const { normalizePos } = require('../utils/crootRankings');
 
 function ordinal(n) {
   const num = Number(n); if (!Number.isFinite(num) || num <= 0) return '?';
@@ -25,124 +20,6 @@ function ordinal(n) {
 function formatClassRank(rank, tied = false) {
   if (!rank) return '?';
   return tied ? `T-${ordinal(rank)}` : ordinal(rank);
-}
-
-function normalizePos(pos) {
-  const p = String(pos || '').toUpperCase().trim().replace(/[\s\d/\\.,-]+$/, '');
-  if (['OT','OG','OC','C','LT','RT','LG','RG'].includes(p)) return 'OL';
-  if (['DE','DT','NT','NG'].includes(p))                     return 'DL';
-  if (['ILB','OLB','MLB'].includes(p))                       return 'LB';
-  if (['FS','SS','SAF'].includes(p))                         return 'S';
-  if (['DB'].includes(p))                                    return 'CB';
-  if (['PK','KK'].includes(p))                               return 'K';
-  if (['HB','FB'].includes(p))                               return 'RB';
-  return p;
-}
-
-const cleanKey = (s) => String(s).toLowerCase().trim().replace(/[.:?!]+$/, '').trim();
-
-function findCol(colMap, exactKeys, containsKeys = []) {
-  for (const k of exactKeys) if (colMap.has(k)) return colMap.get(k);
-  for (const [h, i] of colMap) {
-    if (containsKeys.some((k) => h.includes(k))) return i;
-  }
-  return -1;
-}
-
-// ── Parse recruiting sheet ───────────────────────────────────
-function toRecruitObjects(rows) {
-  let headerIdx = -1;
-  for (let i = 0; i < Math.min(rows.length, 10); i++) {
-    if (rows[i].some((c) => cleanKey(c) === 'name')) { headerIdx = i; break; }
-  }
-  if (headerIdx === -1) return [];
-
-  const header   = rows[headerIdx];
-  const dataRows = rows.slice(headerIdx + 1);
-  const colMap   = new Map();
-  header.forEach((h, i) => colMap.set(cleanKey(h), i));
-
-  const nameCol   = findCol(colMap, ['name'],                  ['name']);
-  const posCol    = findCol(colMap, ['pos', 'position'],       ['pos']);
-  // Exact rating labels avoid mistaking the separate ProPotential preference for POT.
-  const ovrCol    = findCol(colMap, ['ovr', 'overall', 'rtg', 'ovr rating', 'overall rating']);
-  const potCol    = findCol(colMap, ['pot', 'potential', 'pot rating', 'potential rating']);
-  const commitCol = findCol(
-    colMap,
-    ['committed', 'commit', 'team', 'school', 'destination', 'pledge'],
-    ['commit', 'pledge']
-  );
-
-  return dataRows
-    .map((row) => {
-      const name = nameCol >= 0 ? String(row[nameCol] || '').trim() : String(row[1] || '').trim();
-      if (!name) return null;
-      return {
-        recruitId: String(row[0] || '').trim(),   // col A = overall rank in this class
-        Name:      name,
-        Pos:       posCol    >= 0 ? String(row[posCol]  || '').trim() : '?',
-        Ovr:       ovrCol    >= 0 ? optionalNum(row[ovrCol]) : null,
-        Pot:       potCol    >= 0 ? optionalNum(row[potCol]) : null,
-        commit:    commitCol >= 0 ? String(row[commitCol] || '').trim() : '',
-      };
-    })
-    .filter((r) => r?.Name);
-}
-
-// ── 247 team-level data ──────────────────────────────────────
-// A = rank, B = school, C = score, D = # recruits.
-// Teams with 0 recruits are forced to share the lowest 0-recruit rank.
-function build247Data(rows) {
-  const teams = [];
-  for (const row of rows) {
-    const teamRank = safeNum(row[0]);
-    const school   = String(row[1] || '').trim();
-    if (!teamRank || !school) continue;
-    if (normalize(school) === 'school' || normalize(row[0]) === 'rank') continue;
-    teams.push({
-      school,
-      teamRank,
-      rankScore:   safeNum(row[2]),
-      numRecruits: safeNum(row[3]),
-    });
-  }
-
-  const zeros   = teams.filter((t) => t.numRecruits === 0);
-  const tieRank = zeros.length ? Math.min(...zeros.map((t) => t.teamRank)) : null;
-
-  const teamMap = new Map();
-  for (const t of teams) {
-    const tied = t.numRecruits === 0 && tieRank !== null;
-    teamMap.set(normalize(t.school), {
-      school:      t.school,
-      teamRank:    tied ? tieRank : t.teamRank,
-      rankScore:   t.rankScore,
-      numRecruits: t.numRecruits,
-      tied,
-    });
-  }
-  return teamMap;
-}
-
-function get247TeamInfo(team, teamMap) {
-  for (const alias of getTeamAliases(team)) {
-    if (teamMap.has(alias)) return teamMap.get(alias);
-  }
-  const candidates = [getTeamName(team), team.name, team.region, team.abbrev]
-    .filter(Boolean).map(normalize);
-  for (const n of candidates) {
-    if (teamMap.has(n)) return teamMap.get(n);
-  }
-  for (const [, info] of teamMap) {
-    if (matchesTeam(info.school, team)) return info;
-  }
-  for (const [key, info] of teamMap) {
-    for (const cand of candidates) {
-      if (key.length  >= 4 && cand.includes(key)) return info;
-      if (cand.length >= 4 && key.includes(cand)) return info;
-    }
-  }
-  return null;
 }
 
 function buildPosRankMap(allRecruits) {
@@ -159,26 +36,6 @@ function buildPosRankMap(allRecruits) {
     list.forEach((r, idx) => out.set(r.recruitId, idx + 1));
   }
   return out;
-}
-
-// Try GID first (most reliable for tabs with spaces), then several tab-name candidates
-async function fetchRanks247() {
-  if (RANKS_SHEET_GID) {
-    try {
-      const rows = await fetchSheetCsv(RANKS_SHEET_ID, RANKS_SHEET_GID, true);
-      if (rows && rows.length > 1) return rows;
-    } catch (_e) { /* fall through */ }
-  }
-  const tried = new Set();
-  for (const tab of [RANKS_SHEET_NAME, 'Recruiting Rankings', '247', 'Rankings']) {
-    if (!tab || tried.has(tab)) continue;
-    tried.add(tab);
-    try {
-      const rows = await fetchSheetCsv(RANKS_SHEET_ID, tab);
-      if (rows && rows.length > 1) return rows;
-    } catch (_e) { /* try next */ }
-  }
-  return [];
 }
 
 module.exports = {
@@ -215,28 +72,15 @@ module.exports = {
       abbrev = String(team.abbrev || '').toUpperCase().trim();
     }
 
-    let recruitRows, ranks247Rows;
+    let recruiting;
     try {
-      [recruitRows, ranks247Rows] = await Promise.all([
-        // Row 4 is the table header; exclude the notes and star counts above it.
-        fetchSheetCsv(INFO_SHEET_ID, recruitSheetName, false, { range: 'A4:S', headers: 1 }),
-        fetchRanks247(),
-      ]);
+      recruiting = await getTeamClass(leagueData, team);
     } catch (err) {
       return interaction.editReply(`❌ Failed to load sheet data: ${err.message}`);
     }
 
-    const allRecruits = toRecruitObjects(recruitRows);
-    if (!allRecruits.length) {
-      return interaction.editReply(`❌ No recruit data found on tab **${recruitSheetName}** — check that the tab name matches and headers include "Name".`);
-    }
-
-    const teamMap    = build247Data(ranks247Rows);
-    const class247   = get247TeamInfo(team, teamMap);
-    const posRankMap = buildPosRankMap(allRecruits);
-
-    const teamRecruits = allRecruits
-      .filter((r) => matchesTeam(r.commit, team))
+    const posRankMap = buildPosRankMap(recruiting.allRecruits);
+    const teamRecruits = recruiting.commits
       .map((r) => ({
         rank:    Number(r.recruitId) || null,
         name:    r.Name,
@@ -253,10 +97,6 @@ module.exports = {
         return (b.ovr ?? -1) - (a.ovr ?? -1);
       });
 
-    if (!teamRecruits.length) {
-      return interaction.editReply(`❌ No commits found for **${abbrev}** on **${recruitSheetName}**.\n*(If the team just got commits, the sheet may not be updated yet.)*`);
-    }
-
     const fiveStar  = teamRecruits.filter((r) => r.rank && r.rank >= 1   && r.rank <= 25 ).length;
     const fourStar  = teamRecruits.filter((r) => r.rank && r.rank >= 26  && r.rank <= 250).length;
     const threeStar = teamRecruits.filter((r) => r.rank && r.rank >= 251 && r.rank <= 500).length;
@@ -271,14 +111,12 @@ module.exports = {
     let commitsField = '';
     for (const line of commitLines) {
       const next = commitsField ? `${commitsField}\n${line}` : line;
-      if (next.length > 1020) { commitsField += '\n*…and more*'; break; }
+      if (next.length > 1000) { commitsField += '\n*…and more*'; break; }
       commitsField = next;
     }
 
-    const rankStr = formatClassRank(class247?.teamRank, class247?.tied);
-    const scoreStr = (class247 && Number.isFinite(class247.rankScore))
-      ? class247.rankScore.toFixed(3)
-      : '?';
+    const rankStr = formatClassRank(recruiting.rank, recruiting.tied);
+    const scoreStr = recruiting.classScore?.toFixed(3) ?? '?';
 
     // Two-line summary — compact enough to fit mobile without mid-sentence wrap
     const summaryValue = [
@@ -293,11 +131,11 @@ module.exports = {
         { name: 'Class Summary', value: summaryValue,            inline: false },
         { name: 'Commits',       value: commitsField || '—',     inline: false },
       )
-      .setFooter({ text: `NZCFL Info + ${RANKS_SHEET_NAME}` })
+      .setFooter({ text: `Recruiting + ${RANKS_SHEET_NAME}` })
       .setTimestamp();
 
-    if (teamMap.size === 0) {
-      embed.setDescription('⚠️ 247 rankings tab could not be loaded — class rank/score unavailable.');
+    if (recruiting.rank == null) {
+      embed.setDescription('Class rank and score are pending an updated 247 ranking.');
     }
 
     const logo = getTeamLogoUrl(team);

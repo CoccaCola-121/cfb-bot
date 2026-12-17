@@ -20,60 +20,7 @@ const {
 const {
   matchesTeam,
 } = require('../utils/sheets');
-const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
-
-const INFO_SHEET_ID =
-  process.env.NZCFL_INFO_SHEET_ID ||
-  process.env.GOOGLE_SHEET_ID ||
-  '1OwHRRfBWsZa_gk5YWXWNbb0ij1qHA8wrtbPr9nwHSdY';
-
-const cleanHeaderKey = (s) =>
-  String(s || '').toLowerCase().trim().replace(/[.:?!]+$/, '').trim();
-
-function findCol(colMap, exactKeys, containsKeys = []) {
-  for (const k of exactKeys) if (colMap.has(k)) return colMap.get(k);
-  for (const [h, i] of colMap) {
-    if (containsKeys.some((k) => h.includes(k))) return i;
-  }
-  return -1;
-}
-
-// Parse the NZCFL Info recruiting tab the same way /recruitingclass does.
-function toRecruitObjects(rows) {
-  let headerIdx = -1;
-  for (let i = 0; i < Math.min(rows.length, 10); i++) {
-    if ((rows[i] || []).some((c) => cleanHeaderKey(c) === 'name')) {
-      headerIdx = i;
-      break;
-    }
-  }
-  if (headerIdx === -1) return [];
-
-  const header = rows[headerIdx];
-  const dataRows = rows.slice(headerIdx + 1);
-  const colMap = new Map();
-  header.forEach((h, i) => colMap.set(cleanHeaderKey(h), i));
-
-  const nameCol = findCol(colMap, ['name'], ['name']);
-  const posCol = findCol(colMap, ['pos', 'position'], ['pos']);
-  const commitCol = findCol(
-    colMap,
-    ['committed', 'commit', 'team', 'school', 'destination', 'pledge'],
-    ['commit', 'pledge']
-  );
-
-  return dataRows
-    .map((row) => {
-      const name = nameCol >= 0 ? String(row[nameCol] || '').trim() : String(row[1] || '').trim();
-      if (!name) return null;
-      return {
-        Name: name,
-        Pos: posCol >= 0 ? String(row[posCol] || '').trim() : '',
-        commit: commitCol >= 0 ? String(row[commitCol] || '').trim() : '',
-      };
-    })
-    .filter((r) => r && r.Name);
-}
+const { loadRecruits } = require('../utils/recruitingClass');
 
 // Case-insensitive name match. Tries full "first last" first, then last-name
 // suffix match as a fallback.
@@ -94,7 +41,7 @@ function findRecruitCommit(recruits, player) {
   return loose || null;
 }
 
-// Walk-on suffix used on the recruiting sheet: e.g. "Toledo(WO)" with no
+// Walk-on suffix used on the recruiting sheet: e.g. "UCLA(WO)" with no
 // space between the school and the parens. Strip it before matching so the
 // player still gets resolved to the real team (and its logo). Tolerates an
 // optional space as well, just to be safe.
@@ -104,7 +51,7 @@ function stripWalkOnSuffix(raw) {
   return String(raw || '').trim().replace(WO_SUFFIX_RE, '').trim();
 }
 
-// Given a commit string from the sheet (e.g. "Michigan State", "Toledo(WO)"),
+// Given a commit string from the sheet (e.g. "Michigan State", "UCLA(WO)"),
 // find the matching active team in the league. Returns both a display name
 // and the matched team (so callers can grab a logo, etc.).
 function resolveCommitDisplay(leagueData, commitString) {
@@ -535,9 +482,7 @@ module.exports = {
       try {
         const season = Number(currentSeason);
         if (Number.isFinite(season)) {
-          const sheetName = `${season} Recruiting`;
-          const rows = await fetchSheetCsv(INFO_SHEET_ID, sheetName);
-          const recruits = toRecruitObjects(rows);
+          const recruits = await loadRecruits(leagueData, season);
           const found = findRecruitCommit(recruits, player);
           if (found && found.commit) {
             const resolved = resolveCommitDisplay(leagueData, found.commit);

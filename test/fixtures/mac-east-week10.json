@@ -1,0 +1,492 @@
+{
+  "gameAttributes": {
+    "season": 2063,
+    "confs": [
+      {
+        "cid": 6,
+        "name": "Mid-American Conference"
+      }
+    ],
+    "divs": [
+      {
+        "did": 12,
+        "cid": 6,
+        "name": "MAC - East"
+      },
+      {
+        "did": 13,
+        "cid": 6,
+        "name": "MAC - West"
+      }
+    ]
+  },
+  "teams": [
+    {
+      "tid": 0,
+      "cid": 6,
+      "did": 12,
+      "region": "Boston College",
+      "name": "Eagles",
+      "abbrev": "BC",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 8,
+          "lost": 2,
+          "tied": 0,
+          "wonConf": 4,
+          "lostConf": 2,
+          "tiedConf": 0,
+          "wonDiv": 2,
+          "lostDiv": 1,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 296,
+          "oppPts": 200,
+          "pssYds": 2456,
+          "rusYds": 1612,
+          "defSk": 18,
+          "defInt": 15,
+          "defFmbRec": 3
+        }
+      ]
+    },
+    {
+      "tid": 2,
+      "cid": 6,
+      "did": 12,
+      "region": "Pittsburgh",
+      "name": "Panthers",
+      "abbrev": "PITT",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 6,
+          "lost": 4,
+          "tied": 0,
+          "wonConf": 3,
+          "lostConf": 3,
+          "tiedConf": 0,
+          "wonDiv": 1,
+          "lostDiv": 2,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 380,
+          "oppPts": 220,
+          "pssYds": 3384,
+          "rusYds": 1451,
+          "defSk": 24,
+          "defInt": 11,
+          "defFmbRec": 10
+        }
+      ]
+    },
+    {
+      "tid": 5,
+      "cid": 6,
+      "did": 12,
+      "region": "Syracuse",
+      "name": "Orange",
+      "abbrev": "CUSE",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 9,
+          "lost": 1,
+          "tied": 0,
+          "wonConf": 5,
+          "lostConf": 1,
+          "tiedConf": 0,
+          "wonDiv": 2,
+          "lostDiv": 1,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 362,
+          "oppPts": 209,
+          "pssYds": 3139,
+          "rusYds": 1920,
+          "defSk": 22,
+          "defInt": 8,
+          "defFmbRec": 5
+        }
+      ]
+    },
+    {
+      "tid": 20,
+      "cid": 6,
+      "did": 12,
+      "region": "Rutgers",
+      "name": "Scarlet Knights",
+      "abbrev": "RUT",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 5,
+          "lost": 5,
+          "tied": 0,
+          "wonConf": 1,
+          "lostConf": 5,
+          "tiedConf": 0,
+          "wonDiv": 0,
+          "lostDiv": 4,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 274,
+          "oppPts": 236,
+          "pssYds": 2555,
+          "rusYds": 1414,
+          "defSk": 26,
+          "defInt": 12,
+          "defFmbRec": 11
+        }
+      ]
+    },
+    {
+      "tid": 65,
+      "cid": 6,
+      "did": 12,
+      "region": "West Virginia",
+      "name": "Mountaineers",
+      "abbrev": "WVU",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 7,
+          "lost": 3,
+          "tied": 0,
+          "wonConf": 3,
+          "lostConf": 3,
+          "tiedConf": 0,
+          "wonDiv": 2,
+          "lostDiv": 1,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 387,
+          "oppPts": 154,
+          "pssYds": 2522,
+          "rusYds": 2259,
+          "defSk": 28,
+          "defInt": 17,
+          "defFmbRec": 6
+        }
+      ]
+    },
+    {
+      "tid": 94,
+      "cid": 6,
+      "did": 13,
+      "region": "Northern Illinois",
+      "name": "Huskies",
+      "abbrev": "NIU",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 4,
+          "lost": 6,
+          "tied": 0,
+          "wonConf": 3,
+          "lostConf": 3,
+          "tiedConf": 0,
+          "wonDiv": 1,
+          "lostDiv": 3,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 231,
+          "oppPts": 320,
+          "pssYds": 2543,
+          "rusYds": 1377,
+          "defSk": 22,
+          "defInt": 10,
+          "defFmbRec": 9
+        }
+      ]
+    },
+    {
+      "tid": 101,
+      "cid": 6,
+      "did": 12,
+      "region": "Buffalo",
+      "name": "Bulls",
+      "abbrev": "BUFF",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 8,
+          "lost": 2,
+          "tied": 0,
+          "wonConf": 4,
+          "lostConf": 2,
+          "tiedConf": 0,
+          "wonDiv": 3,
+          "lostDiv": 1,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 413,
+          "oppPts": 192,
+          "pssYds": 3598,
+          "rusYds": 1554,
+          "defSk": 31,
+          "defInt": 16,
+          "defFmbRec": 4
+        }
+      ]
+    },
+    {
+      "tid": 114,
+      "cid": 6,
+      "did": 13,
+      "region": "Ohio",
+      "name": "Bobcats",
+      "abbrev": "OHIO",
+      "seasons": [
+        {
+          "season": 2063,
+          "won": 2,
+          "lost": 8,
+          "tied": 0,
+          "wonConf": 1,
+          "lostConf": 5,
+          "tiedConf": 0,
+          "wonDiv": 1,
+          "lostDiv": 3,
+          "tiedDiv": 0
+        }
+      ],
+      "stats": [
+        {
+          "season": 2063,
+          "playoffs": false,
+          "gp": 10,
+          "pts": 178,
+          "oppPts": 355,
+          "pssYds": 1383,
+          "rusYds": 1867,
+          "defSk": 18,
+          "defInt": 6,
+          "defFmbRec": 5
+        }
+      ]
+    }
+  ],
+  "games": [
+    {
+      "season": 2063,
+      "day": 5,
+      "teams": [
+        {
+          "tid": 20,
+          "pts": 29
+        },
+        {
+          "tid": 5,
+          "pts": 44
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 5,
+      "teams": [
+        {
+          "tid": 65,
+          "pts": 10
+        },
+        {
+          "tid": 0,
+          "pts": 13
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 5,
+      "teams": [
+        {
+          "tid": 101,
+          "pts": 31
+        },
+        {
+          "tid": 2,
+          "pts": 20
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 6,
+      "teams": [
+        {
+          "tid": 101,
+          "pts": 24
+        },
+        {
+          "tid": 5,
+          "pts": 7
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 6,
+      "teams": [
+        {
+          "tid": 2,
+          "pts": 23
+        },
+        {
+          "tid": 0,
+          "pts": 16
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 6,
+      "teams": [
+        {
+          "tid": 20,
+          "pts": 14
+        },
+        {
+          "tid": 65,
+          "pts": 20
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 9,
+      "teams": [
+        {
+          "tid": 65,
+          "pts": 56
+        },
+        {
+          "tid": 101,
+          "pts": 10
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 9,
+      "teams": [
+        {
+          "tid": 0,
+          "pts": 27
+        },
+        {
+          "tid": 20,
+          "pts": 20
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 9,
+      "teams": [
+        {
+          "tid": 2,
+          "pts": 14
+        },
+        {
+          "tid": 5,
+          "pts": 31
+        }
+      ]
+    },
+    {
+      "season": 2063,
+      "day": 10,
+      "teams": [
+        {
+          "tid": 101,
+          "pts": 39
+        },
+        {
+          "tid": 20,
+          "pts": 9
+        }
+      ]
+    }
+  ],
+  "schedule": [
+    {
+      "homeTid": 0,
+      "awayTid": 101,
+      "day": 11
+    },
+    {
+      "homeTid": 65,
+      "awayTid": 5,
+      "day": 11
+    },
+    {
+      "homeTid": 20,
+      "awayTid": 2,
+      "day": 11
+    },
+    {
+      "homeTid": 2,
+      "awayTid": 65,
+      "day": 12
+    },
+    {
+      "homeTid": 5,
+      "awayTid": 0,
+      "day": 12
+    },
+    {
+      "homeTid": 114,
+      "awayTid": 101,
+      "day": 12
+    },
+    {
+      "homeTid": 94,
+      "awayTid": 20,
+      "day": 12
+    }
+  ]
+}

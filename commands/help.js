@@ -22,7 +22,7 @@ const HELP_CATEGORIES = {
     label: '📊 Stats & Standings',
     description: 'Use these to look up teams, players, standings, rankings, and schedules.',
     lines: [
-      '`/standings [conference]` — See the conference standings.',
+      '`/standings [conference]` — See conference standings and who can still finish in the top two.',
       '`/rankings` — See the current Top 25 rankings.',
       '`/teamstats <team>` — See one team’s full stat page.',
       '`/teamleaderboards <stat>` — See the top teams in one stat.',
@@ -33,7 +33,7 @@ const HELP_CATEGORIES = {
       '`/playerpage <player>` — Open one player’s profile.',
       '`/injuries <team>` — See injuries and redshirts.',
       '`/confoverview [conference]` — Conference snapshot; defaults to your linked team’s conference.',
-      '`/clinchscenarios [conference]` — Division clinch scenarios for a conference; defaults to yours.',
+      '`/clinchscenarios [conference]` — See who can clinch either spot in the conference championship game.',
     ],
   },
   coaches: {

@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { normalize } = require('./sheets');
+const { normalize, findMatchingTeam } = require('./sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('./sheetCache');
 
 const DATA_DIR =
@@ -155,33 +155,8 @@ async function resolveCoachToTeam(leagueData, coachName) {
   const entry = index.get(normalize(coachName));
   if (!entry) return null;
 
-  const teamStr = normalize(entry.team);
-  if (!teamStr) return null;
-
-  const activeTeams = leagueData.teams.filter((t) => !t.disabled);
-
-  // Try abbrev exact, then region exact, then full name, then loose contains.
-  for (const t of activeTeams) {
-    if (normalize(t.abbrev) === teamStr) return t;
-  }
-  for (const t of activeTeams) {
-    if (normalize(t.region) === teamStr) return t;
-  }
-  for (const t of activeTeams) {
-    const full = normalize(`${t.region} ${t.name}`);
-    if (full === teamStr) return t;
-  }
-  for (const t of activeTeams) {
-    const aliases = [t.abbrev, t.region, t.name, `${t.region} ${t.name}`].map(
-      normalize
-    );
-    if (
-      aliases.some((a) => a && (a === teamStr || a.includes(teamStr) || teamStr.includes(a)))
-    ) {
-      return t;
-    }
-  }
-  return null;
+  // An inactive school like Ohio must not resolve to Ohio State.
+  return findMatchingTeam(leagueData, entry.team);
 }
 
 // Convenience: from a Discord interaction-style user, return their FM team.

@@ -8,9 +8,10 @@ const {
   getCurrentSeason,
   getTeamName,
   getConferenceName,
-  getDivisionName,
+  getGameWinnerTid,
   safeNumber,
 } = require('../utils/data');
+const { REG_SEASON_WEEKS } = require('../utils/weekLabels');
 const { normalize } = require('../utils/sheets');
 const { NAT_TITLE_ENTRIES, matchesNatTitleAlias } = require('../utils/natTitles');
 
@@ -26,8 +27,6 @@ function teamSeasonRows(leagueData) {
   const rows = [];
 
   for (const team of leagueData?.teams || []) {
-    if (team.disabled) continue;
-
     for (const s of team.seasons || []) {
       const year = seasonYear(s);
       if (!Number.isFinite(year)) continue;
@@ -39,16 +38,12 @@ function teamSeasonRows(leagueData) {
         tid: team.tid,
         teamName: getTeamName(team),
         cid: s.cid ?? team.cid,
-        did: s.did ?? team.did,
         won: safeNumber(s.won),
         lost: safeNumber(s.lost),
         tied: safeNumber(s.tied),
         wonConf: safeNumber(s.wonConf),
         lostConf: safeNumber(s.lostConf),
         tiedConf: safeNumber(s.tiedConf),
-        wonDiv: safeNumber(s.wonDiv),
-        lostDiv: safeNumber(s.lostDiv),
-        tiedDiv: safeNumber(s.tiedDiv),
         playoffRoundsWon: safeNumber(s.playoffRoundsWon),
       });
     }
@@ -62,59 +57,15 @@ function pct(w, l, t = 0) {
   return g > 0 ? w / g : 0;
 }
 
-function compareWinner(a, b, scope) {
-  const aPct =
-    scope === 'division'
-      ? pct(a.wonDiv, a.lostDiv, a.tiedDiv)
-      : pct(a.wonConf, a.lostConf, a.tiedConf);
-
-  const bPct =
-    scope === 'division'
-      ? pct(b.wonDiv, b.lostDiv, b.tiedDiv)
-      : pct(b.wonConf, b.lostConf, b.tiedConf);
+function compareWinner(a, b) {
+  const aPct = pct(a.wonConf, a.lostConf, a.tiedConf);
+  const bPct = pct(b.wonConf, b.lostConf, b.tiedConf);
 
   if (bPct !== aPct) return bPct - aPct;
   if (b.playoffRoundsWon !== a.playoffRoundsWon) return b.playoffRoundsWon - a.playoffRoundsWon;
   if (b.won !== a.won) return b.won - a.won;
   if (a.lost !== b.lost) return a.lost - b.lost;
   return a.teamName.localeCompare(b.teamName);
-}
-
-function teamOnlyLine(row) {
-  return row.teamName;
-}
-
-function getConferenceAbbrev(leagueData, cid) {
-  const rawName = String(getConferenceName(leagueData, cid) || '').trim();
-  const norm = normalize(rawName).replace(/[^a-z0-9]/g, '');
-
-  if (norm.includes('bigten')) return 'B1G';
-  if (norm.includes('big12') || norm.includes('bigtwelve')) return 'B12';
-  if (norm.includes('conferenceusa') || norm.includes('cusa') || norm.includes('cuusa')) return 'C-USA';
-  if (norm.includes('pac12') || norm.includes('pactwelve') || norm.includes('pacificcoast') || norm.includes('pcc')) return 'P12';
-  if (norm.includes('southeastern') || norm === 'sec') return 'SEC';
-  if (norm.includes('mountainwest') || norm.includes('mwc')) return 'MW';
-  if (norm.includes('americanathletic') || norm.includes('aac')) return 'AAC';
-  if (norm.includes('atlanticcoast') || norm.includes('acc')) return 'ACC';
-  if (norm.includes('midamerican') || norm === 'mac' || norm === 'mc') return 'MAC';
-  if (norm.includes('sunbelt') || norm.includes('sbc')) return 'SBC';
-
-  const conf = (leagueData.confs || leagueData.conferences || []).find((c) => c.cid === cid);
-  const rawAbbrev = String(conf?.abbrev || conf?.abbr || conf?.shortName || '').trim();
-
-  if (rawAbbrev) return rawAbbrev;
-
-  return rawName
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
-}
-
-function cleanDivisionName(divName) {
-  return String(divName || '')
-    .replace(/^USA\s*[-–—]\s*/i, '')
-    .trim();
 }
 
 function buildNatChamps(leagueData, currentSeason, coachFilter = null) {
@@ -138,7 +89,7 @@ function buildNatChamps(leagueData, currentSeason, coachFilter = null) {
 
     const champ = teams
       .filter((t) => t.playoffRoundsWon === maxRounds)
-      .sort((a, b) => compareWinner(a, b, 'conference'))[0];
+      .sort(compareWinner)[0];
 
     const displayCoach =
       entry.aliases.find((a) => !a.startsWith('@')) || entry.aliases[0] || 'Unknown Coach';
@@ -161,54 +112,22 @@ function buildNatChamps(leagueData, currentSeason, coachFilter = null) {
   return out;
 }
 
-function buildGroupWinners(leagueData, scope, targetYear = null) {
-  const rows = teamSeasonRows(leagueData).filter((r) => {
-    if (targetYear !== null && r.year !== targetYear) return false;
-    return scope === 'division'
-      ? r.did !== undefined && r.did !== null
-      : r.cid !== undefined && r.cid !== null;
-  });
-
-  const groups = new Map();
-
-  for (const r of rows) {
-    const key = scope === 'division' ? `${r.year}|${r.did}` : `${r.year}|${r.cid}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(r);
+// A berth alone does not confer a title. Use the recorded CCG result,
+// including historical season memberships for schools that have since moved.
+function conferenceChampions(leagueData, year) {
+  const teams = new Map(teamSeasonRows(leagueData)
+    .filter(row => row.year === year)
+    .map(row => [row.tid, row]));
+  const champions = [];
+  for (const game of leagueData.games || []) {
+    if (Number(game.season) !== year || Number(game.day) !== REG_SEASON_WEEKS + 1) continue;
+    const [home, away] = game.teams || [];
+    const cid = teams.get(home?.tid)?.cid;
+    if (cid == null || cid !== teams.get(away?.tid)?.cid) continue;
+    const winner = teams.get(getGameWinnerTid(game));
+    if (winner) champions.push(`**${getConferenceName(leagueData, cid)}** — ${winner.teamName}`);
   }
-
-  const winners = [];
-
-  for (const teams of groups.values()) {
-    const winner = [...teams].sort((a, b) => compareWinner(a, b, scope))[0];
-
-    if (scope === 'division') {
-      const confAbbrev = getConferenceAbbrev(leagueData, winner.cid);
-      const divName = cleanDivisionName(getDivisionName(leagueData, winner.did));
-      const groupName = `${confAbbrev} ${divName}`;
-
-      winners.push({
-        year: winner.year,
-        groupId: winner.did,
-        groupName,
-        winner,
-      });
-    } else {
-      const groupName = getConferenceName(leagueData, winner.cid);
-
-      winners.push({
-        year: winner.year,
-        groupId: winner.cid,
-        groupName,
-        winner,
-      });
-    }
-  }
-
-  return winners.sort((a, b) => {
-    if (b.year !== a.year) return b.year - a.year;
-    return String(a.groupName).localeCompare(String(b.groupName));
-  });
+  return champions.sort();
 }
 
 function makeFieldsFromGrouped(titledGroups) {
@@ -261,7 +180,7 @@ module.exports = {
     .addIntegerOption((opt) =>
       opt
         .setName('year')
-        .setDescription('Show conference and division champions for a season')
+        .setDescription('Show recorded conference championship winners for a season')
         .setRequired(false)
     )
     .addStringOption((opt) =>
@@ -287,21 +206,15 @@ module.exports = {
     const targetYear = Number.isFinite(year) ? year : null;
 
     if (targetYear !== null && !coach) {
-      const conf = buildGroupWinners(leagueData, 'conference', targetYear);
-      const div = buildGroupWinners(leagueData, 'division', targetYear);
-
-      if (!conf.length && !div.length) {
+      const conf = conferenceChampions(leagueData, targetYear);
+      if (!conf.length) {
         return interaction.editReply(`❌ No championship data found for **${targetYear}**.`);
       }
 
       const { fields, remaining } = makeFieldsFromGrouped([
         {
           name: 'Conference Champions',
-          lines: conf.map((x) => `**${x.groupName}** — ${teamOnlyLine(x.winner)}`),
-        },
-        {
-          name: 'Division Champions',
-          lines: div.map((x) => `**${x.groupName}** — ${teamOnlyLine(x.winner)}`),
+          lines: conf,
         },
       ]);
 

@@ -19,14 +19,13 @@ const {
   getTeamMap,
   getLatestTeamSeason,
   getTeamName,
-  getConferenceAbbrevFromName,
+  getConferenceAbbrev,
   safeNumber,
   formatRecord,
 } = require('../utils/data');
 const { getWeekLabel } = require('../utils/weekLabels');
 
-// Power-5 cids in this league: ACC=0, B1G=1, B12=2, P12=3, SEC=4
-const P5_CIDS = new Set([0, 1, 2, 3, 4]);
+const { POWER_CONFS } = require('../config/conferences');
 
 function teamRecord(team, currentSeason) {
   const seas = getLatestTeamSeason(team, currentSeason);
@@ -39,29 +38,18 @@ function teamRecord(team, currentSeason) {
   return { wins, losses, ties, gp, winPct };
 }
 
-function confAbbrev(leagueData, cid) {
-  const confs =
-    leagueData.confs ||
-    (leagueData.gameAttributes && leagueData.gameAttributes.confs) ||
-    [];
-  const hit = confs.find((c) => c.cid === cid);
-  if (!hit) return '';
-  if (hit.abbrev) return hit.abbrev;
-  return getConferenceAbbrevFromName(hit.name) || hit.name || '';
-}
-
-function p5Bonus(homeCid, awayCid) {
-  const hP5 = P5_CIDS.has(homeCid);
-  const aP5 = P5_CIDS.has(awayCid);
+function p5Bonus(homeConf, awayConf) {
+  const hP5 = POWER_CONFS.has(homeConf);
+  const aP5 = POWER_CONFS.has(awayConf);
   if (hP5 && aP5) return 10;
   if (hP5 || aP5) return 4;
   return 0;
 }
 
-function scoreGame(homeRec, awayRec, homeCid, awayCid) {
+function scoreGame(homeRec, awayRec, homeConf, awayConf) {
   const combined = (homeRec.winPct + awayRec.winPct) * 50;
   const spread = Math.abs(homeRec.winPct - awayRec.winPct) * 20;
-  const p5 = p5Bonus(homeCid, awayCid);
+  const p5 = p5Bonus(homeConf, awayConf);
   return combined - spread + p5;
 }
 
@@ -114,7 +102,9 @@ module.exports = {
       const awayRec = teamRecord(away, currentSeason);
       if (!homeRec || !awayRec) continue;
 
-      const score = scoreGame(homeRec, awayRec, home.cid, away.cid);
+      const homeConf = getConferenceAbbrev(leagueData, home.cid);
+      const awayConf = getConferenceAbbrev(leagueData, away.cid);
+      const score = scoreGame(homeRec, awayRec, homeConf, awayConf);
 
       ranked.push({
         gid: g.gid,
@@ -122,8 +112,8 @@ module.exports = {
         away,
         homeRec,
         awayRec,
-        homeConf: confAbbrev(leagueData, home.cid),
-        awayConf: confAbbrev(leagueData, away.cid),
+        homeConf,
+        awayConf,
         score,
       });
     }

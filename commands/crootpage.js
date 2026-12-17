@@ -32,7 +32,7 @@ module.exports = {
     let crootValues;
     try {
       [{ recruits }, crootValues] = await Promise.all([
-        loadCrootRankings(),
+        loadCrootRankings(leagueData),
         loadCrootValues(),
       ]);
     } catch (err) {

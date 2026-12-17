@@ -1,6 +1,6 @@
 # 🏈 NZCFL Discord Bot
 
-A Discord bot for the NZCFL — a 120-team college football league simulated in [Football-GM / ZenGM](https://zengm.com/football/). It serves stats, standings, schedules, recruiting, coaching history, and league lore directly in Discord.
+A Discord bot for the NZCFL — a 100-team college football league simulated in [Football-GM / ZenGM](https://zengm.com/football/). It serves stats, standings, schedules, recruiting, coaching history, and league lore directly in Discord.
 
 Data sources:
 
@@ -173,7 +173,7 @@ After each league sim:
 
 | Command | Description |
 |---|---|
-| `/standings [conference]` | Conference standings split by division |
+| `/standings [conference]` | Conference standings and championship game qualification |
 | `/teamstats [team]` | Full stats, offense/defense ranks, recruiting snapshot |
 | `/teamleaderboards <stat>` | Top 10 team stat leaderboards |
 | `/teamschedule [team] [year]` | Current season, historical H2H schedules, or future OOC/TBD schedule view |
@@ -184,8 +184,17 @@ After each league sim:
 | `/compareteams <team1> <team2>` | Side-by-side team comparison |
 | `/injuries <team>` | Current injuries and redshirts |
 | `/confoverview <conference>` | Conference-wide team stats summary |
+| `/clinchscenarios [conference]` | Scenarios for clinching either championship game berth in your conference or one you choose |
 | `/heismanwatch` | Top 10 Heisman contenders by stat formula |
 | `/weeklypreview` | Top upcoming matchups ranked by hype |
+
+The weekly export supplies active teams, conference assignments, records and the
+remaining schedule. The top two teams in each conference advance to its championship
+game. Conference winning percentage comes first, followed by winning percentage
+and win differential in games among the tied teams. Remaining ties share a rank.
+A team clinches only if it qualifies under every remaining win/loss scenario.
+Two teams tied for first both qualify. A tie across the cutoff stays open until
+later tiebreakers are resolved by the league.
 
 ### Coach Tools
 
@@ -203,11 +212,16 @@ After each league sim:
 | `/h2h opponent:<team\|coach> [as]` | Team/coach head-to-head with auto coach detection and 2025+ tracking |
 | `/streaks [vs] [as] [active:no]` | Active streaks by default; use `active:no` for all-time streaks |
 | `/familytree [as]` | Top teams/coaches you dominate and who dominate you |
-| `/championships [year] [coach]` | National champions, or all conference + division winners for a given year |
+| `/championships [year] [coach]` | National champions or recorded conference championship winners for a given year |
 | `/teamhistory <team>` | Coaching eras and championship years |
 | `/trashtalk <team>` | Generate a playful jab at a rival, fueled by real stats |
 
 ### Recruiting
+
+`/teamstats` and `/recruitingclass` count the same committed players, including
+walk-ons. The bot checks the named Info tab against the export’s draft classes
+and can use the live Recruits tab when the year label is out of sync. A missing
+list shows as unavailable. Class rank and score appear when the 247 count agrees.
 
 | Command | Description |
 |---|---|

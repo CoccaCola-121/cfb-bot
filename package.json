@@ -1,9 +1,10 @@
 {
   "name": "cfb-league-discord-bot",
   "version": "1.0.0",
-  "description": "Discord bot for a 120-team college football league (play.football-gm.com)",
+  "description": "Discord bot for a 100-team college football league (play.football-gm.com)",
   "main": "index.js",
   "scripts": {
+    "test": "node --test",
     "start": "node index.js",
     "deploy": "node deploy-commands.js"
   },

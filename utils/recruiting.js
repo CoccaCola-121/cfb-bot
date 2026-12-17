@@ -176,7 +176,7 @@ function parseNumber(value) {
 function isScholarshipHeaderRow(row) {
   const a = String(row[0] || '').toLowerCase();
   const b = String(row[1] || '').toLowerCase();
-  return a === 'school' || b === 'division';
+  return a === 'school' || b === 'conference';
 }
 
 function isRecruitingHeaderRow(row) {
@@ -250,7 +250,7 @@ async function getScholarshipInfo({ schoolName, abbrev }) {
 
   return {
     team: row[0] || schoolName,
-    divisionOrConference: row[1] || null,
+    conference: row[1] || null,
     sos: parseNumber(row[2]),
     scholarshipsAvailable: parseNumber(row[3]),
     totalScholarshipsRemaining: parseNumber(row[4]),

@@ -6,7 +6,7 @@
 //    • Winning   — row-per-team, explicit Rank column
 //    • Campus / Edu / ProPot / Tradition / Prestige
 //        — year-column layout: team in the target-year column,
-//          rank inferred from row position (first row = rank 1)
+//          rank read from the Rank column
 //
 //  Modes:
 //    /valueboard                   → Average leaderboard (top 25)
@@ -20,18 +20,17 @@
 // ============================================================
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { CONFERENCE_CHOICES } = require('../config/conferences');
 const {
-  getLatestLeagueData, getTeamName, getTeamLogoUrl, getTeamColor, getConferenceLogoUrl, getConferenceColor,
+  getLatestLeagueData, getCurrentSeason, getTeamName, getTeamLogoUrl, getTeamColor, getConferenceLogoUrl, getConferenceColor,
   getConferenceName, getConferenceAbbrevFromName,
 } = require('../utils/data');
-const { normalize, matchesTeam, safeNum } = require('../utils/sheets');
+const { normalize, matchesTeam, safeNum, getActiveTeamIndex } = require('../utils/sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
 
 // ── NZCFL Info sheet config ────────────────────────────────
 const INFO_SHEET_ID = process.env.NZCFL_INFO_SHEET_ID
   || '1OwHRRfBWsZa_gk5YWXWNbb0ij1qHA8wrtbPr9nwHSdY';
-
-const TARGET_YEAR = process.env.NZCFL_INFO_YEAR || '2063';
 
 const APP_SCHOOL_THRESHOLD      = 15; // top-15 ranks count as "application-level"
 const APP_SCHOOL_REQUIRED_COUNT = 3;  // need 3+ such ranks to earn the tag
@@ -137,9 +136,7 @@ function parseWinningSheet(rows) {
 
 // Year-column tabs (Campus / Edu / ProPot / Tradition / Prestige):
 // Header row has year labels and a "Rank" column (typically column A).
-// The Rank column is the AUTHORITATIVE rank — using row position breaks once the
-// league expanded from 80 → 120 teams, since older year columns leave rows 83-122
-// blank while newer year columns still hold valid teams in those rows.
+// Use the sheet rank because the number of schools varies by season.
 function parseYearSheet(rows, targetYear) {
   if (!rows || rows.length < 3) return [];
   const target = String(targetYear);
@@ -196,7 +193,7 @@ function isAppSchool(appMap, teamName) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('valueboard')
-    .setDescription(`NZCFL category rankings for ${TARGET_YEAR}`)
+    .setDescription('NZCFL category rankings for the current season')
     .addStringOption((opt) =>
       opt.setName('category')
         .setDescription('Category leaderboard (default: Average)')
@@ -221,18 +218,14 @@ module.exports = {
       opt.setName('conference')
         .setDescription('Filter leaderboard to one conference')
         .setRequired(false)
-        .addChoices(
-          { name: 'ACC',   value: 'ACC' },   { name: 'B1G',   value: 'B1G' },
-          { name: 'B12',   value: 'B12' },   { name: 'P12',   value: 'P12' },
-          { name: 'SEC',   value: 'SEC' },   { name: 'MW',    value: 'MW'  },
-          { name: 'MAC',   value: 'MAC' },   { name: 'C-USA', value: 'C-USA' },
-          { name: 'AAC',   value: 'AAC' },   { name: 'SUN',   value: 'SUN' },
-        )
+        .addChoices(...CONFERENCE_CHOICES)
     ),
 
   async execute(interaction) {
     await interaction.deferReply();
     const leagueData = getLatestLeagueData();
+    const targetYear = process.env.NZCFL_INFO_YEAR || getCurrentSeason(leagueData) || 2064;
+    const active = leagueData?.teams ? getActiveTeamIndex(leagueData) : null;
 
     // Fetch and parse every tab in parallel
     let categoryData;
@@ -243,7 +236,8 @@ module.exports = {
           let entries;
           if (cat.type === 'coach')        entries = parseCoachSheet(rows);
           else if (cat.type === 'winning') entries = parseWinningSheet(rows);
-          else                             entries = parseYearSheet(rows, TARGET_YEAR);
+          else                             entries = parseYearSheet(rows, targetYear);
+          if (active) entries = entries.filter(entry => active.has(normalize(entry.team)));
           return { ...cat, entries };
         })
       );
@@ -260,7 +254,8 @@ module.exports = {
 
     const teamQuery      = interaction.options.getString('team')?.toUpperCase().trim();
     const categoryChoice = interaction.options.getString('category') || 'AVERAGE';
-    const confFilter     = interaction.options.getString('conference')?.toUpperCase();
+    const conference = interaction.options.getString('conference');
+    const confFilter = conference && getConferenceAbbrevFromName(conference);
 
     // ───── Team lookup mode ────────────────────────────────
     if (teamQuery) {
@@ -300,7 +295,7 @@ module.exports = {
       const confAbbrev = getConferenceAbbrevFromName(confName);
 
       const embed = new EmbedBuilder()
-        .setTitle(`📊 ${getTeamName(team)} — ${TARGET_YEAR} Category Rankings`)
+        .setTitle(`📊 ${getTeamName(team)} — ${targetYear} Category Rankings`)
         .setColor(getTeamColor(team, 0x27ae60))
         .setDescription(`Conference: **${confAbbrev}**\n${avgLine}\n${appLine}`)
         .addFields(fields)
@@ -357,13 +352,13 @@ module.exports = {
         .map((e) => ({ team: e.team, rank: e.rank, value: e.rank }))
         .sort((a, b) => a.rank - b.rank);
 
-      titleSuffix = `${cat.label} — ${TARGET_YEAR}`;
+      titleSuffix = `${cat.label} — ${targetYear}`;
     }
 
     // Conference filter (rank within filtered list becomes 1, 2, 3…)
-    if (confFilter && leagueData?.teams) {
+    if (confFilter && active) {
       leaderboard = leaderboard.filter((e) => {
-        const match = leagueData.teams.find((t) => !t.disabled && matchesTeam(e.team, t));
+        const match = active.get(normalize(e.team));
         if (!match) return false;
         const ca = getConferenceAbbrevFromName(getConferenceName(leagueData, match.cid));
         return ca === confFilter;
@@ -385,10 +380,6 @@ module.exports = {
       const teamDisplay = displayRank <= APP_SCHOOL_THRESHOLD ? `**${e.team}**` : e.team;
       return `\`${String(displayRank).padStart(3)}.\` ${teamDisplay}${appBadge}`;
     });
-
-    // Diagnostic: per-category team count. Makes it obvious if one sheet is
-    // returning far fewer teams than the others (common sign of a parser issue).
-    const counts = categoryData.map((c) => `${c.key}:${c.entries.length}`).join(' ');
 
     const embed = new EmbedBuilder()
       .setTitle(`📊 NZCFL ${titleSuffix}${confFilter ? ` · ${confFilter}` : ''}`)

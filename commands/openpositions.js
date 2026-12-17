@@ -5,20 +5,19 @@
 // ============================================================
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { CONFERENCE_CHOICES, POWER_CONFS } = require('../config/conferences');
 const {
-  getLatestLeagueData, getCurrentSeason, getTeamName,
+  getLatestLeagueData, getCurrentSeason,
   getLatestTeamSeason,
   getConferenceName, getConferenceAbbrevFromName, getConferenceColor, safeNumber,
 } = require('../utils/data');
-const { normalize } = require('../utils/sheets');
+const { normalize, findMatchingTeam } = require('../utils/sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
 
 const COACH_SHEET_ID  = process.env.NZCFL_COACH_SHEET_ID  || '1OwHRRfBWsZa_gk5YWXWNbb0ij1qHA8wrtbPr9nwHSdY';
 const COACH_SHEET_TAB = process.env.NZCFL_COACH_SHEET_TAB || 'Coach';
 const VALUE_SHEET_ID  = process.env.NZCFL_VALUE_SHEET_ID  || '1mbgob2h--4tRkpgUCY3u4KWAUjuuTo_-mwfZD52y1GY';
 const VALUE_SHEET_GID = process.env.NZCFL_VALUE_SHEET_GID || '604303336';
-
-const POWER_CONFS = new Set(['ACC','B1G','B12','P12','SEC']);
 
 // Scoring weights — the user asked for value to carry significantly more
 // weight than current-season record.
@@ -97,11 +96,7 @@ function scoreJob(job, leagueData, valueMap, totalRanked) {
 
   let confAbbrev = '?', wins = 0, losses = 0, ties = 0;
   if (leagueData?.teams) {
-    const lt = leagueData.teams.find(t => !t.disabled && (
-      normalize(getTeamName(t)) === normalize(job.team) ||
-      normalize(t.region)       === normalize(job.team) ||
-      normalize(t.abbrev)       === normalize(job.team)
-    ));
+    const lt = findMatchingTeam(leagueData, job.team);
     if (lt) {
       confAbbrev = getConferenceAbbrevFromName(getConferenceName(leagueData, lt.cid));
       const seas = getLatestTeamSeason(lt, getCurrentSeason(leagueData));
@@ -151,18 +146,7 @@ module.exports = {
       opt.setName('conference')
         .setDescription('Filter to a specific conference (optional)')
         .setRequired(false)
-        .addChoices(
-          { name: 'ACC',   value: 'ACC'   },
-          { name: 'B1G',   value: 'B1G'   },
-          { name: 'B12',   value: 'B12'   },
-          { name: 'P12',   value: 'P12'   },
-          { name: 'SEC',   value: 'SEC'   },
-          { name: 'MW',    value: 'MW'    },
-          { name: 'MAC',   value: 'MAC'   },
-          { name: 'C-USA', value: 'C-USA' },
-          { name: 'AAC',   value: 'AAC'   },
-          { name: 'SUN',   value: 'SUN'   },
-        )
+        .addChoices(...CONFERENCE_CHOICES)
     ),
 
   async execute(interaction) {
@@ -170,7 +154,8 @@ module.exports = {
 
     const leagueData = getLatestLeagueData();
     const view       = interaction.options.getString('view') || 'current';
-    const confFilter = interaction.options.getString('conference') || null;
+    const conference = interaction.options.getString('conference');
+    const confFilter = conference && getConferenceAbbrevFromName(conference);
 
     let coachRows, valueRows;
     try {
@@ -195,14 +180,15 @@ module.exports = {
       }
     }
 
-    if (!jobs.length) {
+    const activeJobs = jobs.filter(j => !leagueData?.teams || findMatchingTeam(leagueData, j.team));
+    if (!activeJobs.length) {
       const msg = view === 'end_of_season'
         ? 'No current vacancies and no contracts set to expire after this season.'
         : 'No vacant coaching positions found.';
       return interaction.editReply(msg);
     }
 
-    let scored = jobs
+    let scored = activeJobs
       .map(j => scoreJob(j, leagueData, valueMap, totalRanked))
       .sort((a, b) => b.score - a.score);
 

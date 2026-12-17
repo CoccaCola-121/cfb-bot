@@ -77,6 +77,8 @@ const TEAM_ALIAS_MAPPINGS_RAW = {
   'Brigham Young Cougars': ['BYU'],
   'Buffalo Bulls': ['Buffalo'],
   'California Golden Bears': ['Cal'],
+  'Cal Golden Bears': ['California'],
+  'BYU Cougars': ['Brigham Young'],
   'Central Florida Knights': ['UCF', 'Central Florida'],
   'Central Michigan Chippewas': ['CMU'],
   'Cincinnati Bearcats': ['Cinci'],
@@ -123,7 +125,7 @@ const TEAM_ALIAS_MAPPINGS_RAW = {
   'North Carolina Tar Heels': ['UNC'],
   'North Dakota State Bison': ['NDST'],
   'North Texas Mean Green': ['UNT'],
-  'Northern Illinois Huskies': ['NoIll'],
+  'Northern Illinois Huskies': ['NIU', 'NoIll'],
   'Northwestern Wildcats': ['NWU', 'Northwestern'],
   'Notre Dame Fighting Irish': ['ND'],
   'Ohio Bobcats': ['Ohio'],
@@ -226,6 +228,17 @@ function getTeamAliases(team) {
   return new Set([...aliases].map(normalize).filter(Boolean));
 }
 
+// Sheet tabs may still include former schools. Resolve only aliases of
+// teams active in this export without assuming contiguous team IDs.
+function getActiveTeamIndex(leagueData) {
+  const index = new Map();
+  for (const team of leagueData.teams) {
+    if (team.disabled) continue;
+    for (const alias of getTeamAliases(team)) index.set(alias, team);
+  }
+  return index;
+}
+
 function matchesTeam(cellValue, team) {
   const v = normalize(cellValue);
   if (!v) return false;
@@ -263,6 +276,7 @@ module.exports = {
   safeNum,
   optionalNum,
   getTeamAliases,
+  getActiveTeamIndex,
   matchesTeam,
   findMatchingTeam,
   canonicalTeamAlias,

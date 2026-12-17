@@ -54,7 +54,6 @@ function parseCoachCsv(rows) {
       promFailed:   ni(5),
       promKept:     ni(6),
       bowlWins:     ni(10),
-      divTitles:    ni(11),
       confTitles:   ni(12),
       playoffs:     ni(13),
       natTitles:    ni(14),
@@ -201,7 +200,6 @@ function computeScore(c, record) {
        + (record.pct    * 180)
        + (c.natTitles   * 150)
        + (c.confTitles  * 18)
-       + (c.divTitles   * 8)
        + (c.playoffs    * 8)
        + (c.bowlWins    * 4);
 }

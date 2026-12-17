@@ -3,10 +3,11 @@
   // ============================================================
 
   const fs = require('fs');
+  const { getConferenceAbbrevFromName } = require('../config/conferences');
   const path = require('path');
   const zlib = require('zlib');
   const { REG_SEASON_WEEKS, getWeekLabel } = require('./weekLabels');
-  const { buildDivisionH2H, rankDivisionTeams } = require('./divisionTiebreakers');
+  const { buildConferenceH2H, rankConferenceTeams } = require('./conferenceTiebreakers');
 
   const fetchFn = globalThis.fetch.bind(globalThis);
 
@@ -187,14 +188,12 @@
     ['B12', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/Big%20XII.png'],
     ['B1G', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/B1G.png'],
     ['C-USA', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/C-USA.png'],
-    ['CUSA', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/C-USA.png'],
     ['Independents', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/Independents.png'],
     ['MAC', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/MAC.png'],
-    ['MW', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/MWC.png'],
-    ['P12', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/PAC%2012.png'],
+    ['MWC', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/MWC.png'],
+    ['PAC', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/PAC%2012.png'],
     ['SEC', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/SEC.png'],
-    ['SB', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/Sun%20Belt.png'],
-    ['SUN', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/Sun%20Belt.png'],
+    ['SBC', 'https://livinghuman.host/espn_logos/CustomLogos/Conferences/Sun%20Belt.png'],
   ]);
 
   const CONFERENCE_COLOR_OVERRIDES = new Map([
@@ -203,14 +202,12 @@
     ['B12', 0xe03a3e],
     ['B1G', 0x0088ce],
     ['C-USA', 0x0057b8],
-    ['CUSA', 0x0057b8],
     ['Independents', 0x6c757d],
     ['MAC', 0x0b6f3a],
-    ['MW', 0x4b2e83],
-    ['P12', 0x004b8d],
+    ['MWC', 0x4b2e83],
+    ['PAC', 0x004b8d],
     ['SEC', 0x1f4e9e],
-    ['SB', 0xf2a900],
-    ['SUN', 0xf2a900],
+    ['SBC', 0xf2a900],
   ]);
 
   function normalizeLogoKey(value) {
@@ -471,18 +468,6 @@
     return `${team.region || ''} ${team.name || ''}`.trim();
   }
 
-  function cleanDivisionName(name) {
-    const raw = String(name || '').trim();
-    if (!raw) return 'Unknown Division';
-
-    if (raw.includes('-')) {
-      const parts = raw.split('-');
-      return parts.slice(1).join('-').trim() || raw;
-    }
-
-    return raw;
-  }
-
   // ── Conference helpers ───────────────────────────────────────
 
   function getConferenceName(leagueData, cid) {
@@ -493,115 +478,11 @@
     return conf?.name || String(cid ?? 'Unknown Conference');
   }
 
-  function getDivisionName(leagueData, did) {
-    const divs = leagueData?.gameAttributes?.divs;
-    if (!Array.isArray(divs)) return String(did ?? 'Unknown Division');
-
-    const div = divs.find((d) => d.did === did);
-    return cleanDivisionName(div?.name || String(did ?? 'Unknown Division'));
-  }
-
-  function getConferenceAbbrevFromName(name) {
-    const normalized = String(name || '').toLowerCase().trim();
-
-    if (normalized.includes('atlantic coast') || normalized === 'acc') return 'ACC';
-    if (
-      normalized.includes('big ten') ||
-      normalized.includes('big 10') ||
-      normalized.includes('big10') ||
-      normalized === 'b1g'
-    ) return 'B1G';
-    if (
-      normalized.includes('big 12') ||
-      normalized.includes('big12') ||
-      normalized.includes('big twelve') ||
-      normalized.includes('big xii') ||
-      normalized === 'b12'
-    ) return 'B12';
-
-    if (
-      normalized.includes('pac-12') ||
-      normalized.includes('pac 12') ||
-      normalized.includes('pac12') ||
-      normalized.includes('p12') ||
-      normalized.includes('pacific 12') ||
-      normalized.includes('pacific-12') ||
-      normalized.includes('pacific twelve') ||
-      normalized.includes('pacific coast')
-    ) return 'P12';
-
-    if (normalized.includes('southeastern') || normalized === 'sec') return 'SEC';
-    if (normalized.includes('mountain west') || normalized === 'mw') return 'MW';
-    if (normalized.includes('mid-american') || normalized === 'mac') return 'MAC';
-
-    if (
-      normalized.includes('conference usa') ||
-      normalized.includes('conference-usa') ||
-      normalized === 'c-usa' ||
-      normalized === 'cusa'
-    ) return 'C-USA';
-
-    if (normalized.includes('american athletic') || normalized === 'aac') return 'AAC';
-    if (normalized.includes('sun belt') || normalized === 'sun' || normalized === 'sb') return 'SUN';
-    if (normalized.includes('independent')) return 'Independents';
-
-    return String(name || 'Unknown');
-  }
-
   function findConferenceByAbbrev(leagueData, abbrev) {
-    const target = String(abbrev || '').toUpperCase().trim();
-    const confs = Array.isArray(leagueData?.gameAttributes?.confs)
-      ? leagueData.gameAttributes.confs
-      : [];
-
-    if (confs.length === 0) return null;
-
-    let found = confs.find((c) => getConferenceAbbrevFromName(c.name) === target);
-    if (found) return found;
-
-    found = confs.find((c) => {
-      const name = String(c.name || '').toLowerCase().trim();
-
-      if (target === 'P12') {
-        return (
-          name.includes('pac') ||
-          name.includes('p12') ||
-          name.includes('pacific 12') ||
-          name.includes('pacific coast')
-        );
-      }
-
-      if (target === 'B1G') {
-        return (
-          name.includes('big ten') ||
-          name.includes('big 10') ||
-          name.includes('big10') ||
-          name.includes('b1g')
-        );
-      }
-
-      if (target === 'B12') {
-        return (
-          name.includes('big 12') ||
-          name.includes('big12') ||
-          name.includes('big twelve') ||
-          name.includes('big xii') ||
-          name.includes('b12')
-        );
-      }
-
-      if (target === 'C-USA' || target === 'CUSA') {
-        return name.includes('conference usa') || name.includes('c-usa') || name.includes('cusa');
-      }
-
-      if (target === 'SUN' || target === 'SB') {
-        return name.includes('sun belt') || name === 'sun';
-      }
-
-      return name.includes(target.toLowerCase());
-    });
-
-    return found || null;
+    const target = getConferenceAbbrevFromName(abbrev);
+    const confs = leagueData?.gameAttributes?.confs;
+    if (!Array.isArray(confs)) return null;
+    return confs.find(conf => getConferenceAbbrevFromName(conf.name) === target) || null;
   }
 
   function getConferenceAbbrev(leagueData, cid) {
@@ -857,7 +738,6 @@
           losses: safeNumber(season.lost),
           ties: safeNumber(season.tied),
           conf: team.cid ?? season.cid ?? 0,
-          div: team.did ?? season.did ?? 0,
         };
       })
       .filter(Boolean)
@@ -871,74 +751,39 @@
     return addCompetitionRanks(standings, (x) => `${x.wins}-${x.losses}-${x.ties}`);
   }
 
-  // ── Conference standings by division ─────────────────────────
+  // ── Conference standings ────────────────────────────────────
 
-  function getConferenceDivisionStandings(leagueData, conferenceAbbrev) {
+  function getConferenceStandings(leagueData, conferenceAbbrev) {
     const conf = findConferenceByAbbrev(leagueData, conferenceAbbrev);
     if (!conf) return null;
 
     const currentSeason = getCurrentSeason(leagueData);
-
     const teams = (leagueData.teams || [])
-      .filter((team) => !team.disabled && team.cid === conf.cid)
-      .map((team) => {
+      .filter(team => !team.disabled && team.cid === conf.cid)
+      .map(team => {
         const season = getLatestTeamSeason(team, currentSeason);
-        const stats = getLatestTeamStats(team, currentSeason, false);
         if (!season) return null;
-
         return {
           tid: team.tid,
           name: getTeamName(team),
           abbrev: team.abbrev || '?',
-          cid: team.cid,
-          did: team.did,
-          divisionName: getDivisionName(leagueData, team.did),
           wins: safeNumber(season.won),
           losses: safeNumber(season.lost),
           ties: safeNumber(season.tied),
           confWins: safeNumber(season.wonConf),
           confLosses: safeNumber(season.lostConf),
           confTies: safeNumber(season.tiedConf),
-          divWins: safeNumber(season.wonDiv),
-          divLosses: safeNumber(season.lostDiv),
-          divTies: safeNumber(season.tiedDiv),
-          pts: safeNumber(stats?.pts),
-          oppPts: safeNumber(stats?.oppPts),
         };
       })
       .filter(Boolean);
 
-    const divisionMap = new Map();
-
-    for (const team of teams) {
-      if (!divisionMap.has(team.did)) {
-        divisionMap.set(team.did, {
-          did: team.did,
-          divisionName: team.divisionName,
-          teams: [],
-        });
-      }
-      divisionMap.get(team.did).teams.push(team);
-    }
-
-    const divisions = [...divisionMap.values()]
-      .map((division) => {
-        const h2h = buildDivisionH2H(leagueData, division.teams.map((team) => team.tid), currentSeason);
-        const rankedTeams = rankDivisionTeams(division.teams, h2h);
-
-        return {
-          did: division.did,
-          divisionName: division.divisionName,
-          teams: rankedTeams,
-        };
-      })
-      .sort((a, b) => a.divisionName.localeCompare(b.divisionName));
-
+    const h2h = buildConferenceH2H(leagueData, teams.map(team => team.tid), currentSeason);
     return {
       cid: conf.cid,
       conferenceName: conf.name,
       conferenceAbbrev: getConferenceAbbrevFromName(conf.name),
-      divisions,
+      teams: rankConferenceTeams(teams, h2h),
+      h2h,
     };
   }
 
@@ -1620,9 +1465,7 @@
     getTeamNameByTid,
     getGameTeamDisplayName,
     getTeamName,
-    cleanDivisionName,
     getConferenceName,
-    getDivisionName,
     getConferenceAbbrevFromName,
     getConferenceAbbrev,
     findConferenceByAbbrev,
@@ -1642,7 +1485,7 @@
     getPlayoffRecordForTeam,
     getLiveTeamRecord,
     getStandings,
-    getConferenceDivisionStandings,
+    getConferenceStandings,
     getLatestPosition,
     computeQbRating,
     getPlayerSummaryStats,

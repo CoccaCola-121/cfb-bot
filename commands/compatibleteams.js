@@ -8,7 +8,6 @@ const {
   formatCommitStatus,
 } = require('../utils/crootRankings');
 
-const MAX_TEAMS = 120;
 const MAX_RESULTS = 20;
 
 function splitTeamList(raw) {
@@ -74,13 +73,14 @@ module.exports = {
       return interaction.editReply('❌ Enter at least one team in `teams:`.');
     }
 
-    if (teamInputs.length > MAX_TEAMS) {
-      return interaction.editReply(`❌ Too many teams. Max is **${MAX_TEAMS}**.`);
+    const activeCount = leagueData.teams.filter(team => !team.disabled).length;
+    if (teamInputs.length > activeCount) {
+      return interaction.editReply(`❌ Too many teams. Max is **${activeCount}**.`);
     }
 
     let recruits;
     try {
-      ({ recruits } = await loadCrootRankings());
+      ({ recruits } = await loadCrootRankings(leagueData));
     } catch (err) {
       return interaction.editReply(`❌ Failed to load recruit rankings: ${err.message}`);
     }

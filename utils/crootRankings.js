@@ -1,5 +1,5 @@
 const { fetchSheetCsvCached: fetchSheetCsv } = require('./sheetCache');
-const { normalize, matchesTeam, findMatchingTeam } = require('./sheets');
+const { normalize, matchesTeam, findMatchingTeam, getActiveTeamIndex } = require('./sheets');
 const { getTeamName } = require('./data');
 
 const CROOT_RANKINGS_SHEET_ID =
@@ -59,7 +59,7 @@ function loadNumeric(value) {
   return Number.isFinite(num) ? num : null;
 }
 
-async function loadCrootRankings() {
+async function loadCrootRankings(leagueData) {
   const rows = await fetchSheetCsv(CROOT_RANKINGS_SHEET_ID, CROOT_RANKINGS_GID, true);
   if (!Array.isArray(rows) || !rows.length) {
     return { recruits: [], schoolColumns: [] };
@@ -90,7 +90,9 @@ async function loadCrootRankings() {
     return { recruits: [], schoolColumns: [] };
   }
 
-  const schoolColumns = getSchoolColumns(header, committedCol);
+  const active = leagueData?.teams ? getActiveTeamIndex(leagueData) : null;
+  const schoolColumns = getSchoolColumns(header, committedCol)
+    .filter(({ school }) => !active || active.has(normalize(school)));
   const recruits = rows
     .slice(headerIdx + 1)
     .map((row) => {
@@ -102,7 +104,7 @@ async function loadCrootRankings() {
           school,
           fitRank: loadNumeric(row[index]),
         }))
-        .filter((entry) => entry.fitRank !== null)
+        .filter((entry) => entry.fitRank > 0)
         .sort((a, b) => a.fitRank - b.fitRank);
 
       return {

@@ -5,7 +5,8 @@
 // ============================================================
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { normalize } = require('../utils/sheets');
+const { CONFERENCE_CHOICES } = require('../config/conferences');
+const { normalize, getActiveTeamIndex } = require('../utils/sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
 const { getUserTeam } = require('../utils/userMap');
 const {
@@ -14,7 +15,7 @@ const {
   getLatestTeamSeason,
   getLatestTeamStats,
   getTeamName,
-  findConferenceByAbbrev,
+  getConferenceStandings,
   getConferenceLogoUrl,
   getConferenceColor,
   getConferenceAbbrev,
@@ -45,28 +46,15 @@ async function countCoachedTeams(leagueData, confCid) {
     }
     if (hi === -1) hi = 1;
 
-    // Build a normalized set of identifiers for every team in this conference.
-    const confTeams = (leagueData.teams || []).filter(
-      (t) => !t.disabled && t.cid === confCid
-    );
-    const confTeamKeys = new Set();
-    for (const t of confTeams) {
-      [getTeamName(t), t.region, t.name, t.abbrev]
-        .map((x) => normalize(x || ''))
-        .filter(Boolean)
-        .forEach((k) => confTeamKeys.add(k));
-    }
-
-    // Each row has a team in column 1 and coach in column 0. Count rows
-    // whose team name matches any identifier for a conference team.
+    const active = getActiveTeamIndex(leagueData);
     const coachedTeamKeys = new Set();
     for (let i = hi + 1; i < rows.length; i++) {
       const r = rows[i] || [];
       const coach = String(r[0] || '').trim();
       const team  = String(r[1] || '').trim();
       if (!coach || !team) continue;
-      const tn = normalize(team);
-      if (confTeamKeys.has(tn)) coachedTeamKeys.add(tn);
+      const match = active.get(normalize(team));
+      if (match?.cid === confCid) coachedTeamKeys.add(match.tid);
     }
     return coachedTeamKeys.size;
   } catch {
@@ -95,17 +83,12 @@ function buildTeamRow(team, currentSeason) {
     wins,
     losses,
     ties,
-    wonConf: safeNumber(seas.wonConf),
-    lostConf: safeNumber(seas.lostConf),
-    tiedConf: safeNumber(seas.tiedConf),
-    gp,
     ppg: pts / gp,
     papg: oppPts / gp,
     pssYds: safeNumber(stats.pssYds),
     rusYds: safeNumber(stats.rusYds),
     sacks: safeNumber(stats.defSk),
     takeaways: safeNumber(stats.defInt) + safeNumber(stats.defFmbRec),
-    winPct: gp > 0 ? (wins + ties * 0.5) / gp : 0,
   };
 }
 
@@ -131,18 +114,7 @@ module.exports = {
         .setName('conference')
         .setDescription('Conference abbreviation (defaults to your linked team conference)')
         .setRequired(false)
-        .addChoices(
-          { name: 'ACC', value: 'ACC' },
-          { name: 'B1G', value: 'B1G' },
-          { name: 'B12', value: 'B12' },
-          { name: 'P12', value: 'P12' },
-          { name: 'SEC', value: 'SEC' },
-          { name: 'MW', value: 'MW' },
-          { name: 'MAC', value: 'MAC' },
-          { name: 'C-USA', value: 'C-USA' },
-          { name: 'AAC', value: 'AAC' },
-          { name: 'SUN', value: 'SUN' }
-        )
+        .addChoices(...CONFERENCE_CHOICES)
     ),
 
   async execute(interaction) {
@@ -166,11 +138,12 @@ module.exports = {
         return interaction.editReply(`❌ Could not determine the conference for **${userTeam.abbrev}**.`);
       }
     }
-    const conf = findConferenceByAbbrev(leagueData, confAbbrev);
+    const conf = getConferenceStandings(leagueData, confAbbrev);
     if (!conf) {
       return interaction.editReply(`❌ Could not find conference **${confAbbrev}**.`);
     }
 
+    confAbbrev = conf.conferenceAbbrev;
     const currentSeason = getCurrentSeason(leagueData);
 
     const confTeams = (leagueData.teams || []).filter(
@@ -187,18 +160,8 @@ module.exports = {
       return interaction.editReply(`❌ No current-season data for **${confAbbrev}**.`);
     }
 
-    // Top 3 by win%, ties broken by conf record then PPG.
-    const topThree = [...rows]
-      .sort((a, b) => {
-        if (b.winPct !== a.winPct) return b.winPct - a.winPct;
-        const aConfPct = (a.wonConf + a.tiedConf * 0.5) /
-          Math.max(1, a.wonConf + a.lostConf + a.tiedConf);
-        const bConfPct = (b.wonConf + b.tiedConf * 0.5) /
-          Math.max(1, b.wonConf + b.lostConf + b.tiedConf);
-        if (bConfPct !== aConfPct) return bConfPct - aConfPct;
-        return b.ppg - a.ppg;
-      })
-      .slice(0, 3);
+    // Include everyone tied for a top-three spot in /standings.
+    const topThree = conf.teams.filter(team => team.rank <= 3);
 
     const bestOffense     = leaderBy(rows, 'ppg');
     const bestDefense     = leaderBy(rows, 'papg', { ascending: true });
@@ -207,10 +170,9 @@ module.exports = {
     const bestSacks       = leaderBy(rows, 'sacks');
     const bestTakeaways   = leaderBy(rows, 'takeaways');
 
-    const leaderBoardLines = topThree.map((r, i) => {
-      const rank = ['🥇', '🥈', '🥉'][i] || `${i + 1}.`;
-      return `${rank} **${r.name}** (${r.abbrev}) — ${formatRecord(r.wins, r.losses, r.ties)} · Conf ${formatRecord(r.wonConf, r.lostConf, r.tiedConf)}`;
-    });
+    const leaderBoardLines = topThree.map(r =>
+      `**${r.rank}. ${r.name}** (${r.abbrev}) — ${formatRecord(r.wins, r.losses, r.ties)} · Conf ${formatRecord(r.confWins, r.confLosses, r.confTies)}`
+    );
 
     const offenseLines = [
       `Best Offense: **${bestOffense.name}** — ${bestOffense.ppg.toFixed(1)} PPG`,
@@ -233,7 +195,7 @@ module.exports = {
     const coachValue =
       coachedCount === null
         ? 'Coach sheet unavailable'
-        : `**${coachedCount}** of **${rows.length}** teams have a listed head coach`;
+        : `**${coachedCount}** of **${confTeams.length}** teams have a listed head coach`;
 
     const embed = new EmbedBuilder()
       .setTitle(`🏟️ ${confAbbrev} — Conference Overview`)

@@ -55,7 +55,7 @@ module.exports = {
 
     let recruits;
     try {
-      ({ recruits } = await loadCrootRankings());
+      ({ recruits } = await loadCrootRankings(leagueData));
     } catch (err) {
       return interaction.editReply(`❌ Failed to load recruit rankings: ${err.message}`);
     }

@@ -1,23 +1,14 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { CONFERENCE_CHOICES } = require('../config/conferences');
 const {
   getLatestLeagueData,
-  getConferenceDivisionStandings,
+  getConferenceStandings,
   getConferenceLogoUrl,
   getConferenceColor,
   getConferenceAbbrev,
 } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
-const {
-  getTeamMetaMaps,
-  getRelevantConferenceGames,
-  getNextRegularSeasonDay,
-  buildCurrentState,
-  buildCurrentH2H,
-  cloneState,
-  cloneH2H,
-  applyOutcome,
-  isClinchedAfterRemaining,
-} = require('../utils/divisionRace');
+const { buildRace, applyOutcome, hasClinched } = require('../utils/conferenceRace');
 
 function combineTerms(a, b) {
   let diff = 0;
@@ -110,111 +101,58 @@ function formatScenarioTerms(terms, games, byTid) {
   });
 }
 
-function enumerateNextWeekScenarios(baseState, baseH2H, nextWeekGames, laterGames, divisionTeamTids) {
-  const clinchMasksByTid = new Map(divisionTeamTids.map((tid) => [tid, []]));
-  const totalMasks = 1 << nextWeekGames.length;
+function buildScenarios({ state, h2h, games, nextDay }) {
+  const thisWeek = games.filter(game => game.day === nextDay);
+  const later = games.filter(game => game.day > nextDay);
+  const clinched = new Set();
+  const scenarios = new Map();
+  for (const tid of state.keys()) {
+    if (hasClinched(state, h2h, games, tid)) clinched.add(tid);
+    else scenarios.set(tid, []);
+  }
 
-  for (let mask = 0; mask < totalMasks; mask++) {
-    let currentState = cloneState(baseState);
-    let currentH2H = cloneH2H(baseH2H);
-    const term = [];
-
-    for (let i = 0; i < nextWeekGames.length; i++) {
-      const bit = (mask >> i) & 1;
-      term.push(bit);
-      const winnerTid = bit === 1 ? nextWeekGames[i].homeTid : nextWeekGames[i].awayTid;
-      const applied = applyOutcome(currentState, currentH2H, nextWeekGames[i], winnerTid);
-      currentState = applied.state;
-      currentH2H = applied.h2hMap;
-    }
-
-    for (const tid of divisionTeamTids) {
-      const clinched = isClinchedAfterRemaining(
-        currentState,
-        currentH2H,
-        laterGames,
-        divisionTeamTids,
-        tid
-      );
-      if (clinched) {
-        clinchMasksByTid.get(tid).push(term);
+  // Continue checking the second berth even after one team has qualified.
+  if (thisWeek.length && clinched.size < 2) {
+    for (let mask = 0; mask < 2 ** thisWeek.length; mask++) {
+      let records = state;
+      let results = h2h;
+      const term = [];
+      for (const [i, game] of thisWeek.entries()) {
+        const bit = (mask >> i) & 1;
+        term.push(bit);
+        const winner = bit ? game.homeTid : game.awayTid;
+        ({ state: records, h2h: results } = applyOutcome(records, results, game, winner));
+      }
+      for (const [tid, terms] of scenarios) {
+        if (hasClinched(records, results, later, tid)) terms.push(term);
       }
     }
   }
 
-  return clinchMasksByTid;
-}
-
-function buildDivisionScenarios(leagueData, division, nextWeekDay) {
-  const divisionTeamTids = division.teams.map((team) => team.tid);
-  const { byTid } = getTeamMetaMaps(leagueData);
-  const relevantGames = getRelevantConferenceGames(leagueData, divisionTeamTids);
-  const baseState = buildCurrentState(division);
-  const baseH2H = buildCurrentH2H(leagueData, divisionTeamTids);
-
-  const alreadyClinched = division.teams
-    .filter((team) =>
-      isClinchedAfterRemaining(baseState, baseH2H, relevantGames, divisionTeamTids, team.tid)
-    )
-    .map((team) => ({
-      team,
-      scenarios: ['Has already clinched'],
-      alreadyClinched: true,
-      week: nextWeekDay,
-    }));
-  if (alreadyClinched.length) return alreadyClinched;
-
-  if (!relevantGames.length) return [];
-  if (!Number.isInteger(nextWeekDay)) return [];
-
-  const nextWeekGames = relevantGames.filter((game) => game.day === nextWeekDay);
-  const laterGames = relevantGames.filter((game) => game.day > nextWeekDay);
-  if (!nextWeekGames.length) return [];
-
-  const clinchMasksByTid = enumerateNextWeekScenarios(
-    baseState,
-    baseH2H,
-    nextWeekGames,
-    laterGames,
-    divisionTeamTids
-  );
-
-  const output = [];
-  for (const team of division.teams) {
-    const terms = clinchMasksByTid.get(team.tid) || [];
+  const lines = [];
+  for (const [tid, team] of state) {
+    if (clinched.has(tid)) {
+      lines.push(`✅ **${team.abbrev}** has clinched`);
+      continue;
+    }
+    const terms = scenarios.get(tid);
     if (!terms.length) continue;
-    output.push({
-      team,
-      scenarios: formatScenarioTerms(terms, nextWeekGames, byTid),
-      alreadyClinched: false,
-      week: nextWeekDay,
-    });
+    const paths = formatScenarioTerms(terms, thisWeek, state);
+    lines.push(`**${team.abbrev}** clinches with ${paths.join(' **or** ')}`);
   }
-
-  return output;
+  return lines;
 }
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('clinchscenarios')
-    .setDescription('Show this week’s division clinch scenarios')
+    .setDescription('Show how teams can clinch a conference championship game berth this week')
     .addStringOption((opt) =>
       opt
         .setName('conference')
         .setDescription('Conference abbreviation (defaults to your linked team conference)')
         .setRequired(false)
-        .addChoices(
-          { name: 'ACC', value: 'ACC' },
-          { name: 'B1G', value: 'B1G' },
-          { name: 'B12', value: 'B12' },
-          { name: 'P12', value: 'P12' },
-          { name: 'SEC', value: 'SEC' },
-          { name: 'MW', value: 'MW' },
-          { name: 'MAC', value: 'MAC' },
-          { name: 'C-USA', value: 'C-USA' },
-          { name: 'AAC', value: 'AAC' },
-          { name: 'SUN', value: 'SUN' }
-        )
+        .addChoices(...CONFERENCE_CHOICES)
     ),
 
   async execute(interaction) {
@@ -239,46 +177,24 @@ module.exports = {
       }
     }
 
-    const nextWeekDay = getNextRegularSeasonDay(leagueData);
-    if (!Number.isInteger(nextWeekDay)) {
-      return interaction.editReply('No clinch scenarios this week.');
-    }
-
-    const confStandings = getConferenceDivisionStandings(leagueData, conferenceArg);
+    const confStandings = getConferenceStandings(leagueData, conferenceArg);
     if (!confStandings) {
       return interaction.editReply(`❌ Could not find conference **${conferenceArg}**.`);
     }
 
-    const divisionSections = [];
-    let scenarioWeek = null;
-
-    for (const division of confStandings.divisions) {
-      const scenarios = buildDivisionScenarios(leagueData, division, nextWeekDay);
-      if (!scenarios.length) continue;
-      if (scenarioWeek === null) scenarioWeek = scenarios[0].week;
-
-      const lines = scenarios.map((entry) => {
-        if (entry.alreadyClinched) {
-          return `**${entry.team.abbrev}** has clinched`;
-        }
-        const firstFew = entry.scenarios.slice(0, 3).join('; ');
-        const suffix = entry.scenarios.length > 3 ? `; +${entry.scenarios.length - 3} more` : '';
-        return `**${entry.team.abbrev}** clinches with: ${firstFew}${suffix}`;
-      });
-
-      divisionSections.push(`**${division.divisionName}**\n${lines.join('\n')}`);
-    }
-
-    if (!divisionSections.length) {
+    const race = buildRace(leagueData, confStandings);
+    const lines = buildScenarios(race);
+    if (!lines.length) {
       return interaction.editReply(`No clinch scenarios this week for **${confStandings.conferenceAbbrev}**.`);
     }
 
+    const period = race.nextDay == null ? 'Regular season complete' : `Week ${race.nextDay}`;
     const embed = new EmbedBuilder()
       .setTitle(`Clinch Scenarios — ${confStandings.conferenceAbbrev}`)
       .setColor(getConferenceColor(leagueData, confStandings.conferenceAbbrev))
-      .setDescription(divisionSections.join('\n\n').slice(0, 4000))
+      .setDescription(lines.join('\n\n').slice(0, 4000))
       .setFooter({
-        text: `Week ${scenarioWeek ?? '?'} • Clinches confirmed through conference, group H2H and division records; later tiebreakers unresolved.`,
+        text: `${period} • Top two advance by conference record and group head-to-head. Later tiebreakers remain unresolved.`,
       });
 
     const logo = getConferenceLogoUrl(leagueData, confStandings.conferenceAbbrev);

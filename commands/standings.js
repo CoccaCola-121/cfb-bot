@@ -3,64 +3,28 @@
 // ============================================================
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { CONFERENCE_CHOICES } = require('../config/conferences');
 const {
   getLatestLeagueData,
-  getConferenceDivisionStandings,
+  getConferenceStandings,
   getConferenceLogoUrl,
   getConferenceColor,
   getConferenceAbbrev,
   formatRecord,
 } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
-const {
-  getRelevantConferenceGames,
-  buildCurrentState,
-  buildCurrentH2H,
-  canStillWinDivision,
-} = require('../utils/divisionRace');
-
-function isEliminatedFromDivision(leagueData, divisionTeams, team) {
-  if (!divisionTeams || divisionTeams.length === 0) return false;
-  const divisionTeamTids = divisionTeams.map((entry) => entry.tid);
-  const relevantGames = getRelevantConferenceGames(leagueData, divisionTeamTids);
-
-  const state = buildCurrentState({ teams: divisionTeams });
-  const anyConferenceOrDivisionGamesPlayed = divisionTeams.some((entry) =>
-    (Number(entry.confWins) || 0) +
-      (Number(entry.confLosses) || 0) +
-      (Number(entry.confTies) || 0) +
-      (Number(entry.divWins) || 0) +
-      (Number(entry.divLosses) || 0) +
-      (Number(entry.divTies) || 0) >
-    0
-  );
-  if (!anyConferenceOrDivisionGamesPlayed) return false;
-
-  const h2hMap = buildCurrentH2H(leagueData, divisionTeamTids);
-  return !canStillWinDivision(state, h2hMap, relevantGames, divisionTeamTids, team.tid);
-}
+const { buildRace, canQualify, hasClinched } = require('../utils/conferenceRace');
 
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('standings')
-    .setDescription('Show conference standings split by division')
+    .setDescription('Show conference standings and the race for the two championship spots')
     .addStringOption((opt) =>
       opt
         .setName('conference')
         .setDescription('Conference abbreviation (defaults to your linked team conference)')
         .setRequired(false)
-        .addChoices(
-          { name: 'ACC', value: 'ACC' },
-          { name: 'B1G', value: 'B1G' },
-          { name: 'B12', value: 'B12' },
-          { name: 'P12', value: 'P12' },
-          { name: 'SEC', value: 'SEC' },
-          { name: 'MW', value: 'MW' },
-          { name: 'MAC', value: 'MAC' },
-          { name: 'C-USA', value: 'C-USA' },
-          { name: 'AAC', value: 'AAC' },
-          { name: 'SUN', value: 'SUN' }
-        )
+        .addChoices(...CONFERENCE_CHOICES)
     ),
 
   async execute(interaction) {
@@ -96,7 +60,7 @@ module.exports = {
       }
     }
 
-    const confStandings = getConferenceDivisionStandings(leagueData, conference);
+    const confStandings = getConferenceStandings(leagueData, conference);
 
     if (!confStandings) {
       return interaction.editReply(`❌ Could not find conference **${conference}** in the loaded file.`);
@@ -106,41 +70,33 @@ module.exports = {
     const conferenceColor = getConferenceColor(leagueData, confStandings.conferenceAbbrev);
     const highlightedTid = userTeam?.cid === confStandings.cid ? userTeam.tid : null;
 
-    const embeds = confStandings.divisions.map((division) => {
-      const sortedTeams = division.teams;
+    if (!confStandings.teams.length) {
+      return interaction.editReply(`No active teams with season records in **${conference}**.`);
+    }
 
-      const lines = sortedTeams.map((team) => {
-        const overall = formatRecord(team.wins, team.losses, team.ties);
-        const confRec = formatRecord(team.confWins, team.confLosses, team.confTies);
-        const divRec = formatRecord(team.divWins, team.divLosses, team.divTies);
-        const crown = team.rank === 1 ? '👑 ' : '';
-        const marker = team.tid === highlightedTid ? '⭐ ' : '';
+    const { state, h2h, games } = buildRace(leagueData, confStandings);
+    const lines = confStandings.teams.map(team => {
+      const overall = formatRecord(team.wins, team.losses, team.ties);
+      const confRec = formatRecord(team.confWins, team.confLosses, team.confTies);
+      const marker = team.tid === highlightedTid ? '⭐ ' : '';
+      let status = '';
+      if (hasClinched(state, h2h, games, team.tid)) status = '  ✅ **Clinched**';
+      else if (!canQualify(state, h2h, games, team.tid)) status = '  ❌ **Eliminated**';
 
-        const eliminated = isEliminatedFromDivision(leagueData, sortedTeams, team);
-        const eliminatedTag = eliminated ? '\n❌ **Eliminated from division contention**' : '';
-
-        return (
-          `${marker}\`${String(team.rank).padStart(2)}.\` ${crown}**${team.name}** (${team.abbrev})\n` +
-          `Overall: **${overall}**  •  Conf: **${confRec}**  •  Div: **${divRec}**` +
-          `${eliminatedTag}`
-        );
-      });
-
-      const embed = new EmbedBuilder()
-        .setTitle(`${confStandings.conferenceAbbrev} — ${division.divisionName}`)
-        .setColor(conferenceColor)
-        .setDescription(lines.join('\n\n'))
-        .setFooter({
-          text: 'Conference record → group head-to-head → division record. Ties needing later tiebreakers remain in contention.',
-        });
-
-      if (conferenceLogo) {
-        embed.setThumbnail(conferenceLogo);
-      }
-
-      return embed;
+      return (
+        `${marker}\`${String(team.rank).padStart(2)}.\` **${team.name}** (${team.abbrev})${status}\n` +
+        `Overall: **${overall}**  •  Conf: **${confRec}**`
+      );
     });
 
-    return interaction.editReply({ embeds: embeds.slice(0, 10) });
+    const embed = new EmbedBuilder()
+      .setTitle(`${confStandings.conferenceAbbrev} — Conference Standings`)
+      .setColor(conferenceColor)
+      .setDescription(lines.join('\n\n'))
+      .setFooter({
+        text: 'Top two advance to the championship game. Conference record → group head-to-head. Later tiebreakers remain unresolved.',
+      });
+    if (conferenceLogo) embed.setThumbnail(conferenceLogo);
+    return interaction.editReply({ embeds: [embed] });
   },
 };
