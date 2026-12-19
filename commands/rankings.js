@@ -6,33 +6,11 @@
 // current rank).
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const {
-  getLatestLeagueData,
-  getTeamLogoUrl,
-  getTeamColor,
-  getTeamName,
-} = require('../utils/data');
-const { matchesTeam: sheetMatchesTeam } = require('../utils/sheets');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { getLatestLeagueData } = require('../utils/data');
+const { findMatchingTeam } = require('../utils/sheets');
 const { fetchCurrentRankings } = require('../utils/currentRankings');
-
-function findTeamByName(leagueData, name) {
-  if (!leagueData?.teams || !name) return null;
-  for (const team of leagueData.teams) {
-    if (team.disabled) continue;
-    if (sheetMatchesTeam(name, team)) return team;
-  }
-
-  const normalized = String(name).toLowerCase().trim();
-  return (
-    leagueData.teams.find(
-      (team) =>
-        !team.disabled &&
-        (String(team.region || '').toLowerCase() === normalized ||
-          getTeamName(team).toLowerCase() === normalized)
-    ) || null
-  );
-}
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -51,26 +29,20 @@ module.exports = {
     await interaction.deferReply();
 
     const limit = interaction.options.getInteger('limit') ?? 25;
-    const { label, entries } = await fetchCurrentRankings({ limit });
+    const [{ label, entries }, leagueData] = await Promise.all([
+      fetchCurrentRankings({ limit }), getLatestLeagueData(),
+    ]);
 
     if (!entries.length) {
       return interaction.editReply('❌ Could not parse the current rankings tab.');
     }
 
-    const leagueData = getLatestLeagueData();
-    const lines = entries.map((entry) => `**${entry.rank}.** ${entry.name}`);
-    const topTeam = leagueData ? findTeamByName(leagueData, entries[0]?.name) : null;
+    const lines = entries.map((entry) => `${rankTag(entry.rank)}  **${entry.name}**`);
+    const topTeam = findMatchingTeam(leagueData, entries[0].name);
 
-    const embed = new EmbedBuilder()
-      .setTitle(`Top ${entries.length} — ${label || 'Current Rankings'}`)
-      .setColor(getTeamColor(topTeam, 0x2980b9))
-      .setDescription(lines.join('\n'))
-      .setTimestamp();
-
-    if (topTeam) {
-      const logo = getTeamLogoUrl(topTeam);
-      if (logo) embed.setThumbnail(logo);
-    }
+    const embed = card('Rankings', { team: topTeam, color: palette.gold })
+      .setTitle(`Top ${entries.length}  ·  ${label || 'Current Rankings'}`)
+      .setDescription(lines.join('\n'));
 
     return interaction.editReply({ embeds: [embed] });
   },

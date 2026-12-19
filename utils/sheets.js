@@ -37,7 +37,7 @@ async function fetchSheetCsv(sheetId, tabIdentifier, byGid = false, { range, hea
   // Restrict tables with introductory rows so gviz preserves numeric-column headers.
   const query = (range ? `&range=${encodeURIComponent(range)}` : '') +
     (headers != null ? `&headers=${encodeURIComponent(headers)}` : '');
-  const res = await fetch(base + param + query);
+  const res = await fetch(base + param + query, { signal: AbortSignal.timeout(12_000) });
   if (!res.ok) throw new Error(`Sheet fetch failed (${res.status}): ${tabIdentifier}`);
   return parseCsv(await res.text());
 }
@@ -197,7 +197,10 @@ const TEAM_ALIAS_LOOKUP = (() => {
 })();
 
 // Build a set of normalized aliases for a Football-GM team object
+const aliasSets = new WeakMap();
 function getTeamAliases(team) {
+  if (!team) return new Set();
+  if (aliasSets.has(team)) return aliasSets.get(team);
   const aliases = new Set();
   const abbrev = String(team?.abbrev || '').trim();
   const region = String(team?.region || '').trim();
@@ -213,30 +216,40 @@ function getTeamAliases(team) {
     }
   }
 
-  // Collision-prone aliases can be stripped here when the source sheet
-  // uses a disambiguated code. With the current H2H mapping, "OSU" belongs
-  // to Ohio State and Oregon State comes through as "Oregon St", so we keep
-  // the Ohio State alias intact.
-  const aliasBlocklist = {};
-
-  for (const [key, blocked] of Object.entries(aliasBlocklist)) {
-    if (full === key) {
-      [].concat(blocked).forEach((v) => aliases.delete(v));
-    }
-  }
-
-  return new Set([...aliases].map(normalize).filter(Boolean));
+  const keys = new Set([...aliases].map(normalize).filter(Boolean));
+  aliasSets.set(team, keys);
+  return keys;
 }
 
-// Sheet tabs may still include former schools. Resolve only aliases of
-// teams active in this export without assuming contiguous team IDs.
-function getActiveTeamIndex(leagueData) {
-  const index = new Map();
-  for (const team of leagueData.teams) {
-    if (team.disabled) continue;
-    for (const alias of getTeamAliases(team)) index.set(alias, team);
+// Shared mascots are ambiguous. Retain all matches so "same team" can
+// check for any intersection while single lookups keep export order.
+const teamIndexes = new WeakMap();
+function activeIndexes(league) {
+  if (!teamIndexes.has(league)) {
+    const last = new Map();
+    const all = new Map();
+    for (const team of league.teams) {
+      if (team.disabled) continue;
+      for (const alias of getTeamAliases(team)) {
+        last.set(alias, team);
+        if (!all.has(alias)) all.set(alias, []);
+        all.get(alias).push(team);
+      }
+    }
+    teamIndexes.set(league, { last, all });
   }
-  return index;
+  return teamIndexes.get(league);
+}
+
+function getActiveTeamIndex(league) {
+  return activeIndexes(league).last;
+}
+
+function shareActiveTeam(league, a, b) {
+  if (!league?.teams) return false;
+  const teams = activeIndexes(league).all.get(normalize(a));
+  const other = normalize(b);
+  return teams?.some(team => getTeamAliases(team).has(other)) ?? false;
 }
 
 function matchesTeam(cellValue, team) {
@@ -262,11 +275,7 @@ function canonicalTeamAlias(value) {
 
 function findMatchingTeam(leagueData, query) {
   if (!leagueData?.teams || !query) return null;
-  for (const team of leagueData.teams) {
-    if (team.disabled) continue;
-    if (matchesTeam(query, team)) return team;
-  }
-  return null;
+  return activeIndexes(leagueData).all.get(normalize(query))?.[0] || null;
 }
 
 module.exports = {
@@ -278,6 +287,7 @@ module.exports = {
   getTeamAliases,
   getActiveTeamIndex,
   matchesTeam,
+  shareActiveTeam,
   findMatchingTeam,
   canonicalTeamAlias,
 };

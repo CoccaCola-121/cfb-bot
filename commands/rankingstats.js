@@ -4,12 +4,11 @@
 // Parses 5 side-by-side mini-tables with spacer columns between them
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getTeamName,
-  getTeamLogoUrl,
-  getTeamColor,
 } = require('../utils/data');
 const {
   matchesTeam: sheetMatchesTeam,
@@ -194,7 +193,7 @@ function findMetricBlocks(headers) {
       continue;
     }
 
-    // Consecutive Weeks Ranked (+ Seasons)
+    // Consecutive weeks (+ Seasons)
     if (cur === 'consecutive weeks ranked') {
       const seasonsCol = findHeaderRight(i, (x) => x === 'seasons', 2);
       blocks.consecutiveWeeksRanked = { teamCol: tc, valueCol: i, seasonsCol };
@@ -207,7 +206,7 @@ function findMetricBlocks(headers) {
       continue;
     }
 
-    // Best Streak by Team (+ Is Active? + Seasons)
+    // Best streak (+ Is Active? + Seasons)
     if (cur === 'best streak by team') {
       const activeCol = findHeaderRight(i, (x) => x === 'is active', 3);
       const seasonsCol = findHeaderRight(i, (x) => x === 'seasons', 4);
@@ -232,8 +231,8 @@ function findMetricBlocks(headers) {
       continue;
     }
 
-    // Last Ranked  — new block on the Stats tab (around AE:AG).
-    // Header is "Last Ranked" with the team column to its left, and the
+    // Last ranked  — new block on the Stats tab (around AE:AG).
+    // Header is "Last ranked" with the team column to its left, and the
     // cell value is already a formatted label like "2060 Playoff Rankings".
     if (cur === 'last ranked' || cur === 'last ranked in') {
       blocks.lastRanked = { teamCol: tc, valueCol: i };
@@ -316,7 +315,7 @@ function parseStatsTab(rows, team) {
       );
     }
 
-    // Consecutive Weeks Ranked
+    // Consecutive weeks
     if (
       blocks.consecutiveWeeksRanked &&
       result.consecutiveWeeksRanked === null &&
@@ -354,7 +353,7 @@ function parseStatsTab(rows, team) {
       );
     }
 
-    // Best Streak by Team (+ Is Active? + Seasons)
+    // Best streak (+ Is Active? + Seasons)
     if (
       blocks.bestStreakByTeam &&
       result.bestStreakByTeam === null &&
@@ -384,7 +383,7 @@ function parseStatsTab(rows, team) {
       }
     }
 
-    // Last Ranked  — pull the cell value as text (already formatted on
+    // Last ranked  — pull the cell value as text (already formatted on
     // the sheet, e.g. "2060 Playoff Rankings").
     if (
       blocks.lastRanked &&
@@ -456,7 +455,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.teams) {
       return interaction.editReply('❌ No league data loaded.');
     }
@@ -501,7 +500,7 @@ module.exports = {
       );
     }
 
-    // Last Ranked is now read directly from the Stats tab block — the
+    // Last ranked is now read directly from the Stats tab block — the
     // sheet already publishes a formatted label per team (e.g.
     // "2060 Playoff Rankings"), so no historical scan needed.
     const lastRankedDisplay = stats.lastRanked
@@ -509,32 +508,31 @@ module.exports = {
       : '—';
     const highestRankingDisplay = formatHighestRanking(stats);
 
-    const embed = new EmbedBuilder()
-      .setTitle(`Historical Ranking Stats — ${getTeamName(team)}`)
-      .setColor(getTeamColor(team, 0xf39c12))
+    const embed = card('Ranking history', { team })
+      .setTitle(`${getTeamName(team)}`)
       .addFields(
         {
-          name: 'All-Time Weeks Ranked',
+          name: 'Weeks ranked',
           value: `**${stats.totalWeeksRanked ?? 0}**`,
           inline: true,
         },
         {
-          name: 'All-Time Weeks in Top 10',
+          name: 'Top 10 weeks',
           value: `**${stats.totalWeeksTop10 ?? 0}**`,
           inline: true,
         },
         {
-          name: 'All-Time Weeks at #1',
+          name: 'Weeks at #1',
           value: `**${stats.weeksRankedNumber1 ?? 0}**`,
           inline: true,
         },
         {
-          name: 'Highest Ranking Ever',
+          name: 'Peak rank',
           value: highestRankingDisplay,
           inline: true,
         },
         {
-          name: 'Consecutive Weeks Ranked',
+          name: 'Consecutive weeks',
           value: fmtWithSeasons(
             stats.consecutiveWeeksRanked,
             stats.consecutiveWeeksSeasons
@@ -542,7 +540,7 @@ module.exports = {
           inline: true,
         },
         {
-          name: 'Best Streak by Team',
+          name: 'Best streak',
           value: fmtWithSeasons(
             stats.bestStreakByTeam,
             stats.bestStreakSeasons
@@ -550,22 +548,16 @@ module.exports = {
           inline: true,
         },
         {
-          name: 'Best Streak Active?',
+          name: 'Streak active?',
           value: `**${stats.bestStreakActive || '—'}**`,
           inline: true,
         },
         {
-          name: 'Last Ranked',
+          name: 'Last ranked',
           value: lastRankedDisplay,
           inline: true,
         }
-      )
-      .setTimestamp();
-
-    const logo = getTeamLogoUrl(team);
-    if (logo) {
-      embed.setThumbnail(logo);
-    }
+      );
 
     return interaction.editReply({ embeds: [embed] });
   },

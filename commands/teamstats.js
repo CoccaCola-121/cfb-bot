@@ -2,7 +2,9 @@
 //  commands/teamstats.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { buttons, beginView } = require('../utils/navigation');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getCurrentSeason,
@@ -10,8 +12,6 @@ const {
   getLatestTeamStats,
   getTeamName,
   getConferenceName,
-  getTeamLogoUrl,
-  getTeamColor,
   formatRecord,
   safeNumber,
   getLiveTeamRecord,
@@ -19,89 +19,30 @@ const {
 const {
   getScholarshipInfo,
 } = require('../utils/recruiting');
-const { getTeamClass, RANKS_SHEET_NAME } = require('../utils/recruitingClass');
+const { getTeamClass } = require('../utils/recruitingClass');
 const { getUserTeam } = require('../utils/userMap');
 const {
   fetchCurrentRankings,
   findRankForTeam,
 } = require('../utils/currentRankings');
 
-function ordinal(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num)) return '?';
+const { ordinal, buildTeamRankMaps } = require('../utils/teamRanks');
 
-  const mod100 = num % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
-  switch (num % 10) {
-    case 1: return `${num}st`;
-    case 2: return `${num}nd`;
-    case 3: return `${num}rd`;
-    default: return `${num}th`;
+// Limit how long a stat card waits for optional sources during
+// a sheet outage. A late result can still warm the shared sheet cache.
+async function optionalSheet(promise) {
+  let timeout;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise(resolve => { timeout = setTimeout(() => resolve(null), 4500); }),
+    ]);
+  } catch (error) {
+    console.warn('[teamstats] Optional sheet unavailable:', error.message);
+    return null;
+  } finally {
+    clearTimeout(timeout);
   }
-}
-
-function addCompetitionRanks(items, key, ascending = false) {
-  const sorted = [...items].sort((a, b) => {
-    if (ascending) {
-      if (a[key] !== b[key]) return a[key] - b[key];
-    } else {
-      if (b[key] !== a[key]) return b[key] - a[key];
-    }
-    return a.tid - b.tid;
-  });
-
-  let rank = 1;
-  return sorted.map((item, index) => {
-    if (index > 0 && item[key] !== sorted[index - 1][key]) {
-      rank = index + 1;
-    }
-    return { ...item, rank };
-  });
-}
-
-function buildTeamRankMaps(leagueData, currentSeason) {
-  const rows = (leagueData.teams || [])
-    .filter((team) => !team.disabled)
-    .map((team) => {
-      const stats = getLatestTeamStats(team, currentSeason, false);
-      const season = getLatestTeamSeason(team, currentSeason);
-      if (!stats || !season) return null;
-
-      const gp = safeNumber(
-        stats.gp,
-        safeNumber(season.won) + safeNumber(season.lost) + safeNumber(season.tied)
-      );
-      if (gp <= 0) return null;
-
-      return {
-        tid: team.tid,
-        ppg: safeNumber(stats.pts) / gp,
-        papg: safeNumber(stats.oppPts) / gp,
-        pssYds: safeNumber(stats.pssYds),
-        rusYds: safeNumber(stats.rusYds),
-        sacks: safeNumber(stats.defSk),
-        takeaways: safeNumber(stats.defInt) + safeNumber(stats.defFmbRec),
-      };
-    })
-    .filter(Boolean);
-
-  function toRankMap(key, ascending = false) {
-    const ranked = addCompetitionRanks(rows, key, ascending);
-    const map = new Map();
-    for (const row of ranked) {
-      map.set(row.tid, row.rank);
-    }
-    return map;
-  }
-
-  return {
-    ppg: toRankMap('ppg', false),
-    papg: toRankMap('papg', true),
-    pssYds: toRankMap('pssYds', false),
-    rusYds: toRankMap('rusYds', false),
-    sacks: toRankMap('sacks', false),
-    takeaways: toRankMap('takeaways', false),
-  };
 }
 
 function formatClassRank(rank, tied = false) {
@@ -120,15 +61,15 @@ module.exports = {
         .setRequired(false)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData || !leagueData.teams) {
-      return interaction.editReply('❌ No league data loaded. Ask a mod to run `/loadweek`.');
+      return respond('❌ No league data loaded. Ask a mod to run `/loadweek`.');
     }
 
-    const teamArg = interaction.options.getString('team');
+    const teamArg = navigation?.key ?? interaction.options.getString('team');
     const currentSeason = Number(getCurrentSeason(leagueData));
 
     let team = null;
@@ -140,12 +81,12 @@ module.exports = {
         (t) => !t.disabled && String(t.abbrev || '').toUpperCase() === query
       );
       if (!team) {
-        return interaction.editReply(`❌ No active team found with abbreviation **${query}**.`);
+        return respond(`❌ No active team found with abbreviation **${query}**.`);
       }
     } else {
       team = await getUserTeam(leagueData, interaction.user.id);
       if (!team) {
-        return interaction.editReply(
+        return respond(
           '❌ No team specified and no linked coach found. ' +
             'Pass a team (e.g. `team: MSU`) or run `/iam coach:<your name>` first.'
         );
@@ -157,40 +98,16 @@ module.exports = {
     const stats = getLatestTeamStats(team, currentSeason, false);
 
     if (!season || !stats) {
-      return interaction.editReply(`❌ No current-season data found for **${query}**.`);
+      return respond(`❌ No current-season data found for **${query}**.`);
     }
 
-    let scholarshipInfo = null;
-    let recruitingInfo = null;
-    let currentRank = null;
-
-    try {
-      scholarshipInfo = await getScholarshipInfo({
-        schoolName: team.region,
-        abbrev: team.abbrev,
-      }).catch(() => null);
-    } catch (err) {
-      console.error('teamstats scholarship fetch error:', err);
-    }
-
-    // Current Top-25 rank (from the same sheet /rankings reads).
-    // Soft-fails so a sheet outage never blocks the rest of the embed.
-    try {
-      const { entries } = await fetchCurrentRankings();
-      currentRank = findRankForTeam(entries, team);
-    } catch (err) {
-      console.error('teamstats current-rankings fetch error:', err);
-    }
-
-    try {
-      recruitingInfo = await getTeamClass(leagueData, team);
-    } catch (err) {
-      console.error('teamstats recruiting sheet fetch error:', err);
-      recruitingInfo = null;
-    }
-
+    const [scholarshipInfo, rankings, recruitingInfo] = await Promise.all([
+      optionalSheet(getScholarshipInfo({ schoolName: team.region, abbrev: team.abbrev })),
+      optionalSheet(fetchCurrentRankings()),
+      optionalSheet(getTeamClass(leagueData, team)),
+    ]);
+    const currentRank = findRankForTeam(rankings?.entries, team);
     const rankMaps = buildTeamRankMaps(leagueData, currentSeason);
-    const teamLogo = getTeamLogoUrl(team);
 
     let wins = Number(season.won ?? 0);
     let losses = Number(season.lost ?? 0);
@@ -226,80 +143,37 @@ module.exports = {
 
     const conferenceName = getConferenceName(leagueData, team.cid ?? season.cid);
 
-    const offenseBits = [
-      `PPG: **${ppg.toFixed(1)}** (${ordinal(rankMaps.ppg.get(team.tid))})`,
-      `Pass Yds: **${pssYds}** (${ordinal(rankMaps.pssYds.get(team.tid))})`,
-      `Rush Yds: **${rusYds}** (${ordinal(rankMaps.rusYds.get(team.tid))})`,
+    const metric = (label, value, key) => {
+      const rank = rankMaps[key].get(team.tid);
+      return `**${value}** ${label}${rank ? `  ·  ${ordinal(rank)}` : ''}`;
+    };
+    const offense = [
+      metric('PPG', ppg.toFixed(1), 'ppg'),
+      metric('pass yds', pssYds.toLocaleString('en-US'), 'pssYds'),
+      metric('rush yds', rusYds.toLocaleString('en-US'), 'rusYds'),
     ];
-
-    const defenseBits = [
-      `PAPG: **${papg.toFixed(1)}** (${ordinal(rankMaps.papg.get(team.tid))})`,
-      `Sacks: **${sacks}** (${ordinal(rankMaps.sacks.get(team.tid))})`,
-      `Takeaways: **${takeaways}** (${ordinal(rankMaps.takeaways.get(team.tid))})`,
+    const defense = [
+      metric('allowed / game', papg.toFixed(1), 'papg'),
+      metric('sacks', sacks, 'sacks'),
+      metric('takeaways', takeaways, 'takeaways'),
     ];
-
-    const recruitingLine1 = [
-      `Open Scholarships: **${scholarshipInfo?.scholarshipsAvailable ?? '?'}**`,
-      `Commits: **${recruitingInfo?.recruitCount ?? '?'}**`,
-    ].join('  •  ');
-
-    const recruitingLine2Parts = [
-      `Class Score: **${recruitingInfo?.classScore?.toFixed?.(3) ?? '?'}**`,
+    const classRank = formatClassRank(recruitingInfo?.rank, recruitingInfo?.tied);
+    const recruiting = [
+      `Commits: **${recruitingInfo?.recruitCount ?? '—'}**  ·  Open scholarships: **${scholarshipInfo?.scholarshipsAvailable ?? '—'}**`,
+      classRank ? `Class rank **${classRank}**  ·  Score **${recruitingInfo.classScore?.toFixed(3) ?? '—'}**`
+        : recruitingInfo ? 'Class ranking pending' : 'Recruiting data unavailable',
     ];
-    const formattedClassRank = formatClassRank(recruitingInfo?.rank, recruitingInfo?.tied);
-    if (formattedClassRank) {
-      recruitingLine2Parts.push(`Class Rank: **${formattedClassRank}**`);
-    }
-    const recruitingLine2 = recruitingLine2Parts.join('  •  ');
-
-    const recruitingValue = `${recruitingLine1}\n${recruitingLine2}`;
-
-    const rankPrefix = currentRank ? `#${currentRank} ` : '';
-
-    const embed = new EmbedBuilder()
-      .setTitle(`${rankPrefix}${getTeamName(team)} (${team.abbrev})`)
-      .setColor(getTeamColor(team, 0x1a6b3c))
+    const confRecord = formatRecord(season.wonConf ?? 0, season.lostConf ?? 0, season.tiedConf ?? 0);
+    const embed = card('Team stats', { season: currentSeason, team })
+      .setTitle(`${currentRank ? `#${currentRank}  ` : ''}${getTeamName(team)} (${team.abbrev})`)
+      .setDescription(`**${formatRecord(wins, losses, ties)}** overall  ·  **${confRecord}** conference  ·  **${streak}**\n${conferenceName}`)
       .addFields(
-        {
-          name: '📊 Record',
-          value:
-            `Overall: **${formatRecord(wins, losses, ties)}**\n` +
-            `Conference: **${formatRecord(season.wonConf ?? 0, season.lostConf ?? 0, season.tiedConf ?? 0)}**`,
-          inline: false,
-        },
-        {
-          name: '⚔️ Offense',
-          value: offenseBits.join('  •  '),
-          inline: false,
-        },
-        {
-          name: '🛡️ Defense',
-          value: defenseBits.join('  •  '),
-          inline: false,
-        },
-        {
-          name: '🧢 Recruiting',
-          value: recruitingValue,
-          inline: false,
-        },
-        {
-          name: '📅 Context',
-          value: [
-            `Conference: **${conferenceName}**`,
-            `Streak: **${streak}**`,
-          ].join('  •  '),
-          inline: false,
-        }
+        { name: 'Offense', value: offense.join('\n'), inline: true },
+        { name: 'Defense', value: defense.join('\n'), inline: true },
+        { name: 'Recruiting', value: recruiting.join('\n') },
       )
-      .setFooter({
-        text: `Football GM export + NZCFL Info + ${RANKS_SHEET_NAME} + Current Rankings`,
-      })
-      .setTimestamp();
+      .setFooter({ text: 'National ranks  •  Regular season stats' });
 
-    if (teamLogo) {
-      embed.setThumbnail(teamLogo);
-    }
-
-    return interaction.editReply({ embeds: [embed] });
+    return respond({ embeds: [embed], components: buttons('team', 'teamstats', team.abbrev, interaction.user.id) });
   },
 };

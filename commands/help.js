@@ -2,86 +2,89 @@
 //  commands/help.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { SlashCommandBuilder, ActionRowBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
+const { card, palette } = require('../utils/cards');
 
-const HELP_CATEGORIES = {
+const sections = {
   personalize: {
-    label: '🪪 Personalize',
-    description: 'Start here if you want the bot to know who you are and what team you coach.',
+    title: 'Set up your coach',
+    summary: 'Link a coach or adjust a season record.',
     lines: [
-      '`/iam coach:<your name>` — Link yourself to your coach so most commands can auto-fill your team.',
-      '`/iam` — Show who you are currently linked to.',
-      '`/iam clear:true` — Remove your saved coach link.',
-      '`/recordupdate year:<yr> wins:<n> losses:<n> team:<team>` — Fix your record/team for one year if you changed jobs midseason.',
-      '`/recordupdate` — Show your saved record fixes.',
-      '`/recordupdate year:<yr> clear:true` — Remove one fix, or use just `clear:true` to remove them all.',
+      ['iam coach:<name>', 'Link your Discord account. Team commands will follow your coaching moves.'],
+      ['iam', 'Check your current link.'],
+      ['iam clear:true', 'Unlink your coach.'],
+      ['recordupdate', 'Review your record changes.'],
+      ['recordupdate year:<yr> wins:<n> losses:<n> team:<team>', 'Correct a season after a midyear move.'],
+      ['recordupdate year:<yr> clear:true', 'Remove one correction. Omit the year to remove all corrections.'],
     ],
-    tip: 'Once you link with `/iam`, most team and coach commands work without needing a team every time.',
   },
   stats: {
-    label: '📊 Stats & Standings',
-    description: 'Use these to look up teams, players, standings, rankings, and schedules.',
+    title: 'Stats and standings',
+    summary: 'Teams, players, schedules and the conference race.',
     lines: [
-      '`/standings [conference]` — See conference standings and who can still finish in the top two.',
-      '`/rankings` — See the current Top 25 rankings.',
-      '`/teamstats <team>` — See one team’s full stat page.',
-      '`/teamleaderboards <stat>` — See the top teams in one stat.',
-      '`/teamschedule [team] [year]` — See a current, past, or future schedule.',
-      '`/boxscore <team> [week]` — Open one game’s full box score.',
-      '`/compareteams <team1> <team2>` — Compare two teams side by side.',
-      '`/playerleaders <stat>` — See the top players in one stat.',
-      '`/playerpage <player>` — Open one player’s profile.',
-      '`/injuries <team>` — See injuries and redshirts.',
-      '`/confoverview [conference]` — Conference snapshot; defaults to your linked team’s conference.',
-      '`/clinchscenarios [conference]` — See who can clinch either spot in the conference championship game.',
+      ['teamstats [team]', 'Record, national ranks and recruiting.'],
+      ['teamschedule [team] [year]', 'Results and upcoming games, including past and future seasons.'],
+      ['boxscore [team] [week]', 'Game leaders and the final score.'],
+      ['injuries [team]', 'Injuries, redshirts and depth chart roles.'],
+      ['compareteams <team1> <team2>', 'Compare two teams and their playmakers.'],
+      ['standings [conference]', 'See the race for the top two spots.'],
+      ['confoverview [conference]', 'Conference leaders and averages.'],
+      ['clinchscenarios [conference]', 'See who can lock up a championship berth.'],
+      ['teamleaderboards <stat>', 'Top teams by stat.'],
+      ['playerleaders <stat>', 'Individual stat leaders.'],
+      ['playerpage <player> [team]', 'Profile, ratings and season stats.'],
+      ['proghistory <player> [team]', 'Year-by-year rating changes.'],
     ],
   },
   coaches: {
-    label: '🧢 Coach Tools',
-    description: 'Use this to look up a coach resume and team history.',
+    title: 'Coach profiles',
+    summary: 'Career records, contract details and championships.',
     lines: [
-      '`/coachstats <name>` — See one coach’s resume and team history.',
+      ['coachstats', 'Open your linked coach’s résumé.'],
+      ['coachstats name:<coach or school>', 'Find an active coach by name or team.'],
+      ['teamhistory [team] [sort]', 'Browse coaching eras at a school.'],
     ],
   },
   history: {
-    label: '📜 History & Rivalries',
-    description: 'Use these for head-to-head records, streaks, program history, and rivalry tracking.',
+    title: 'History and rivalries',
+    summary: 'Head-to-head results, streaks and program history.',
     lines: [
-      '`/h2h opponent:<team|coach> [as]` — Head-to-head record against a team or coach.',
-      '`/streaks [vs] [as] [active:no]` — Rivalry streaks. Defaults to active streaks.',
-      '`/familytree [as]` — Shows who you own and who owns you.',
-      '`/teamhistory <team> sort:<mode>` — See a program’s coaching eras and titles.',
+      ['h2h opponent:<team or coach> [as]', 'Series record, streak and last five meetings.'],
+      ['streaks [vs] [as] [active]', 'See active streaks. Choose active:no for all-time streaks.'],
+      ['familytree [as]', 'Your strongest and toughest matchups.'],
+      ['teamhistory [team] [sort]', 'Coaching eras and championship years.'],
     ],
-    tip: 'If you type a coach name into `/h2h opponent:...`, it now auto-switches to coach mode unless you override it.',
   },
   recruiting: {
-    label: '🧢 Recruiting',
-    description: 'Use these to track classes and prospects.',
+    title: 'Recruiting',
+    summary: 'Commitments, ratings, priorities and school fits.',
     lines: [
-      '`/recruitingclass <team>` — See a team’s incoming class.',
-      '`/toprecruits [position]` — See the top recruits.',
-      '`/crootpage <player>` — Open one recruit’s fit page.',
-      '`/crootsearch <value1> [value2] [value3]` — Find available croots by top values.',
-      '`/proghistory <player> [team]` — Show a player’s year-by-year rating growth.',
-      '`/compatiblecroots [team] [position]` — Best current recruit fits for a team.',
-      '`/compatibleteams <player> <teams>` — Best team fits for one recruit from a pasted team list.',
+      ['recruitingclass [team]', 'Class rank, star counts and commitments.'],
+      ['toprecruits [position] [year]', 'Top prospects and their destinations.'],
+      ['crootpage <player>', 'A recruit’s priorities and best fits.'],
+      ['crootsearch <value1> [value2] [value3]', 'Uncommitted recruits who share your priorities.'],
+      ['compatiblecroots [team] [position]', 'Find prospects who fit your program.'],
+      ['compatibleteams <player> <teams>', 'Compare schools from a comma-separated list.'],
+      ['playerpage <player> team:DP', 'Look up a draft prospect’s ratings.'],
     ],
   },
   rankings: {
-    label: '📅 Rankings',
-    description: 'Use these for ranking history and team value views.',
+    title: 'Rankings',
+    summary: 'The current poll, historical rankings and school values.',
     lines: [
-      '`/rankingstats <team>` — See a team’s ranking history.',
-      '`/valueboard [conference]` — Team value rankings.',
+      ['rankings [limit]', 'Current Top 25. Pick a limit to shorten the list.'],
+      ['rankingstats [team]', 'Peak rank, streaks and weeks in the poll.'],
+      ['valueboard [category] [team] [conference]', 'Compare school values or inspect one program.'],
     ],
   },
   mods: {
-    label: '⚙️ Mod Tools',
-    description: 'These are mostly for commissioners or bot admins.',
+    title: 'League administration',
+    summary: 'Weekly exports, saved files and season mode.',
     lines: [
-      '`/loadweek [file or url] [label]` — Load an export, or auto-pull the latest one from the export channel.',
-      '`/datafiles` — See saved files and cache info.',
-      '`/seasonmode` — Inspect or change the current season-data source.',
+      ['loadweek [jsonfile] [url] [label]', 'Import a weekly export. Omit the source to check the export channel.'],
+      ['datafiles', 'Inspect saved exports and the sheet cache.'],
+      ['seasonmode status', 'Anyone can check which source is active.'],
+      ['seasonmode set mode:<mode>', 'Choose live, offseason or automatic mode.'],
     ],
   },
 };
@@ -97,67 +100,32 @@ const CATEGORY_CHOICES = [
   { name: 'Mod Tools', value: 'mods' },
 ];
 
-function buildOverviewEmbed() {
-  const embed = new EmbedBuilder()
-    .setTitle('🏈 NZCFL Bot Help')
-    .setColor(0x2b4b8c)
-    .setDescription(
-      [
-        'Use `/help category:<name>` to see one section at a time.',
-        '',
-        '**Best place to start:** `/help category:personalize`',
-      ].join('\n'),
-    )
-    .addFields(
-      {
-        name: 'Categories',
-        value: [
-          '`personalize` — Link yourself so commands auto-fill your team',
-          '`stats` — Teams, players, standings, rankings, schedules',
-          '`coaches` — Coach resumes and team history',
-          '`history` — H2H, streaks, program history, rivalry tools',
-          '`recruiting` — Classes and recruits',
-          '`rankings` — Ranking history and value boards',
-          '`mods` — Commissioner/admin tools',
-        ].join('\n'),
-      },
-      {
-        name: 'Quick Start',
-        value: [
-          '`/iam coach:<your name>`',
-          '`/teamstats`',
-          '`/teamschedule`',
-          '`/h2h opponent:<team or coach>`',
-        ].join('\n'),
-      },
-    )
-    .setFooter({ text: 'Tip: `/help category:history` is a good place for rivalry commands.' });
-
-  return embed;
-}
-
-function buildCategoryEmbed(categoryKey) {
-  const category = HELP_CATEGORIES[categoryKey];
-  if (!category) return buildOverviewEmbed();
-
-  const embed = new EmbedBuilder()
-    .setTitle(`${category.label} Help`)
-    .setColor(0x2b4b8c)
-    .setDescription(category.description)
-    .addFields({
-      name: 'Commands',
-      value: category.lines.join('\n'),
-    });
-
-  if (category.tip) {
-    embed.addFields({
-      name: 'Tip',
-      value: category.tip,
-    });
+function helpView(key, owner) {
+  const current = Object.hasOwn(sections, key) ? sections[key] : null;
+  const embed = card('Command guide', { color: current ? palette.gold : palette.red });
+  if (current) {
+    embed.setTitle(current.title)
+      .setDescription(current.lines.map(([usage, note]) => `\`/${usage}\`\n${note}`).join('\n\n'))
+      .setFooter({ text: '<required>  •  [optional]  •  Leave team blank to use your coach link' });
+  } else {
+    embed.setTitle('NZCFL playbook')
+      .setDescription('Start with `/iam coach:<name>` to use your school as the default.')
+      .addFields(
+        { name: 'Your team', value: '`/teamstats`  ·  Stats, schedule, recruiting and injuries' },
+        { name: 'Game week', value: '`/standings`  ·  Conference leaders and clinch scenarios\n`/boxscore`  ·  Your latest final and game leaders' },
+        { name: 'On the trail', value: '`/compatiblecroots`  ·  Best available fits for your school' },
+      )
+      .setFooter({ text: 'Choose a section below to see every option.' });
   }
 
-  embed.setFooter({ text: 'Use `/help category:overview` to go back to the main help page.' });
-  return embed;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`nzcfl:help:${owner}`)
+    .setPlaceholder('Browse commands')
+    .addOptions(CATEGORY_CHOICES.map(({ name, value }) => ({
+      label: name, value, default: value === key,
+      description: sections[value]?.summary || 'Quick start and frequently used commands.',
+    })));
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] };
 }
 
 module.exports = {
@@ -174,11 +142,12 @@ module.exports = {
 
   async execute(interaction) {
     const category = interaction.options.getString('category') || 'overview';
-    const embed =
-      category === 'overview'
-        ? buildOverviewEmbed()
-        : buildCategoryEmbed(category);
+    return interaction.reply(helpView(category, interaction.user.id));
+  },
 
-    return interaction.reply({ embeds: [embed], ephemeral: false });
+  async select(interaction, update) {
+    const view = helpView(interaction.values[0], interaction.user.id);
+    if (update) return interaction.update(view);
+    return interaction.reply({ ...view, flags: MessageFlags.Ephemeral });
   },
 };

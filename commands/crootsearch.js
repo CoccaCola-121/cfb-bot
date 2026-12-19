@@ -1,4 +1,5 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   CROOT_VALUE_COLUMNS,
   loadCrootRankings,
@@ -115,19 +116,13 @@ module.exports = {
     }
 
     const lines = matches.map(({ recruit, topValues }, index) => {
-      return `\`${String(index + 1).padStart(2)}\` **${recruit.name}** (${recruit.pos || '?'}) — ${formatRank(recruit.rank)} • ${topValues.join(' • ')}`;
+      return `${rankTag(index + 1)}  **${recruit.name}** (${recruit.pos || '?'}) — ${formatRank(recruit.rank)} • ${topValues.join(' • ')}`;
     });
 
-    const embed = new EmbedBuilder()
-      .setColor(0x2b4b8c)
-      .setTitle('🔎 Croot Search')
+    const embed = card('Recruit search', { color: palette.gold })
+      .setTitle(valueLine)
       .setDescription(lines.join('\n'))
-      .addFields({
-        name: 'Values',
-        value: valueLine,
-      })
-      .setFooter({ text: 'Croot Rankings + Recruits tabs' })
-      .setTimestamp();
+      .setFooter({ text: 'Uncommitted recruits  •  Matches in their top three priorities' });
 
     return interaction.editReply({ embeds: [embed] });
   },

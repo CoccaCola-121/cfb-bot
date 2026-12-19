@@ -12,7 +12,8 @@
 // Streak/record math goes through utils/streakEngine.js.
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { findMatchingTeam } = require('../utils/sheets');
 
 const {
@@ -24,13 +25,10 @@ const {
   coachSubjectFn,
 } = require('../utils/h2h');
 const { currentStreak, recordFor } = require('../utils/streakEngine');
-const { coachAttribution } = require('../utils/coachTenures');
 const { getUserCoachName, getUserTeam, loadCoachIndex } = require('../utils/userMap');
 const {
   getLatestLeagueData,
   getTeamName,
-  getTeamLogoUrl,
-  getTeamColor,
   findTeamByName,
 } = require('../utils/data');
 
@@ -107,16 +105,6 @@ function trimField(text, max = 1024) {
   return text.slice(0, max - 1) + '…';
 }
 
-function sourceCounts(games) {
-  const c = { csv: 0, json: 0, override: 0 };
-  for (const g of games) {
-    if (g.source === 'csv') c.csv++;
-    else if (g.source === 'json') c.json++;
-    else if (String(g.source || '').startsWith('override')) c.override++;
-  }
-  return c;
-}
-
 function biggestWin(games, viewerSide, leagueData) {
   let best = null;
   for (const g of games) {
@@ -162,7 +150,7 @@ async function opponentLooksLikeCoach(opponent) {
 // ─── Mode handlers ──────────────────────────────────────────
 
 async function teamMode(interaction, opponent) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
     : null;
@@ -180,7 +168,7 @@ async function teamMode(interaction, opponent) {
   const oppLabel = oppTeam ? oppTeam.abbrev : opponent;
   const oppHeader = oppTeam ? getTeamName(oppTeam) : opponent;
 
-  const all = await loadAllGames();
+  const all = await loadAllGames({ league: leagueData });
   const games = all.filter(
     (g) =>
       (sameTeam(g.teamA, myName, leagueData) &&
@@ -198,7 +186,6 @@ async function teamMode(interaction, opponent) {
   const subject = teamSubjectFn(myName, leagueData);
   const record = recordFor(games, subject);
   const streak = currentStreak(games, subject);
-  const counts = sourceCounts(games);
 
   const recent = games
     .slice(-5)
@@ -208,13 +195,12 @@ async function teamMode(interaction, opponent) {
   const win  = biggestWin(games, myName, leagueData);
   const loss = biggestLoss(games, myName, leagueData);
   const notable = [
-    win  ? `🏆 **Biggest win:** ${win.game.scoreA}-${win.game.scoreB} *(${compactGameRef(win.game)})*` : null,
-    loss ? `💀 **Worst loss:** ${loss.game.scoreA}-${loss.game.scoreB} *(${compactGameRef(loss.game)})*` : null,
+    win  ? `**Biggest win** ${win.game.scoreA}-${win.game.scoreB} *(${compactGameRef(win.game)})*` : null,
+    loss ? `**Biggest loss** ${loss.game.scoreA}-${loss.game.scoreB} *(${compactGameRef(loss.game)})*` : null,
   ].filter(Boolean).join('\n');
 
-  const embed = new EmbedBuilder()
-    .setTitle(`🏈 ${myName} vs ${oppHeader}`)
-    .setColor(getTeamColor(myTeam, 0x2980b9))
+  const embed = card('Head to head', { team: myTeam })
+    .setTitle(`${myName} vs ${oppHeader}`)
     .setDescription(
       `**${fmtRecord(record)}**  ·  ${fmtPct(record.pct)}  ·  Streak ${fmtStreak(streak)}\n*H2H tracking starts in ${TRACKED_SINCE_SEASON}.*`,
     )
@@ -224,20 +210,13 @@ async function teamMode(interaction, opponent) {
         value: trimField(recent.join('\n')),
       },
       { name: 'Notable', value: trimField(notable || '—') },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
-
-  const logo = getTeamLogoUrl ? getTeamLogoUrl(myTeam) : null;
-  if (logo) embed.setThumbnail(logo);
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }
 
 async function coachMode(interaction, opponent) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myCoach = getUserCoachName(interaction.user.id);
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
@@ -249,8 +228,8 @@ async function coachMode(interaction, opponent) {
     );
   }
 
-  const all = await loadAllGames();
-  const hydrated = await hydrateCoachPerspective(all, myCoach);
+  const all = await loadAllGames({ league: leagueData });
+  const hydrated = await hydrateCoachPerspective(all, myCoach, leagueData);
 
   if (!hydrated.length) {
     return interaction.editReply(
@@ -263,28 +242,14 @@ async function coachMode(interaction, opponent) {
   const matchedAsTeam = [];
 
   for (const g of hydrated) {
-    const oppTeam = sameTeam(g.teamA, g.__subjectTeam, leagueData)
-      ? g.teamB
-      : g.teamA;
-
-    let oppCoach = null;
-    try {
-      oppCoach = await coachAttribution(oppTeam, g.year, g.week);
-    } catch {
-      oppCoach = null;
-    }
-
+    const { __opponentTeam: oppTeam, __opponentCoach: oppCoach } = g;
     if (oppCoach && coachMatches(opponent, oppCoach)) {
-      matchedAsCoach.push({
-        ...g,
-        __opponentCoach: oppCoach,
-        __opponentTeam: oppTeam,
-      });
+      matchedAsCoach.push(g);
       continue;
     }
 
     if (sameTeam(opponent, oppTeam, leagueData)) {
-      matchedAsTeam.push({ ...g, __opponentTeam: oppTeam });
+      matchedAsTeam.push(g);
     }
   }
 
@@ -314,7 +279,6 @@ async function coachMode(interaction, opponent) {
   const subject = coachSubjectFn();
   const record = recordFor(games, subject);
   const streak = currentStreak(games, subject);
-  const counts = sourceCounts(games);
 
   const recent = games
     .slice(-5)
@@ -325,14 +289,12 @@ async function coachMode(interaction, opponent) {
   const win  = biggestWin(games, lastSubjectTeam, leagueData);
   const loss = biggestLoss(games, lastSubjectTeam, leagueData);
   const notable = [
-    win  ? `🏆 **Biggest win:** ${win.game.scoreA}-${win.game.scoreB} *(${compactGameRef(win.game)})*` : null,
-    loss ? `💀 **Worst loss:** ${loss.game.scoreA}-${loss.game.scoreB} *(${compactGameRef(loss.game)})*` : null,
+    win  ? `**Biggest win** ${win.game.scoreA}-${win.game.scoreB} *(${compactGameRef(win.game)})*` : null,
+    loss ? `**Biggest loss** ${loss.game.scoreA}-${loss.game.scoreB} *(${compactGameRef(loss.game)})*` : null,
   ].filter(Boolean).join('\n');
 
-  const titleSuffix = useCoach ? '(coach vs coach)' : '(coach vs team)';
-  const embed = new EmbedBuilder()
-    .setTitle(`🏈 ${myCoach} vs ${opponentHeader}  ${titleSuffix}`)
-    .setColor(getTeamColor(myTeam, useCoach ? 0x9b59b6 : 0x2980b9))
+  const embed = card(useCoach ? 'Coach vs coach' : 'Coach vs team', { team: myTeam })
+    .setTitle(`${myCoach} vs ${opponentHeader}`)
     .setDescription(
       `**${fmtRecord(record)}**  ·  ${fmtPct(record.pct)}  ·  Streak ${fmtStreak(streak)}\n*H2H tracking starts in ${TRACKED_SINCE_SEASON}.*`,
     )
@@ -342,11 +304,7 @@ async function coachMode(interaction, opponent) {
         value: trimField(recent.join('\n')),
       },
       { name: 'Notable', value: trimField(notable || '—') },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }

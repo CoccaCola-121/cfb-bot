@@ -2,7 +2,8 @@
 //  commands/toprecruits.js  — robust header detection
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { getLatestLeagueData, getCurrentSeason } = require('../utils/data');
 const { loadRecruits } = require('../utils/recruitingClass');
 const { normalizePos } = require('../utils/crootRankings');
@@ -26,7 +27,7 @@ module.exports = {
 
   async execute(interaction) {
     await interaction.deferReply();
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.teams) return interaction.editReply('❌ No league data loaded.');
 
     const currentSeason    = Number(getCurrentSeason(leagueData));
@@ -78,19 +79,15 @@ module.exports = {
 
     const lines = top.map((r, idx) => {
       const rankStr = r.rank ? `#${r.rank}` : 'Unranked';
-      return `\`${String(idx + 1).padStart(3)}\` **${r.name}** (${r.pos}) — ${rankStr} | OVR ${r.ovr ?? '?'} | POT ${r.pot ?? '?'} | ${r.commit}`;
+      return `${rankTag(idx + 1)}  **${r.name}** (${r.pos}) — ${rankStr} | OVR ${r.ovr ?? '?'} | POT ${r.pot ?? '?'} | ${r.commit}`;
     });
 
-    const title = posFilter === 'ALL'
-      ? `📋 Top ${limit} Recruits — ${targetYear}`
-      : `📋 Top ${limit} ${posFilter} Recruits — ${targetYear}`;
+    const position = posFilter === 'ALL' ? '' : ` ${posFilter}`;
+    const title = top.length === 1 ? `Top${position} recruit` : `Top ${top.length}${position} recruits`;
 
-    const embed = new EmbedBuilder()
+    const embed = card('Recruiting', { season: targetYear, color: palette.gold })
       .setTitle(title)
-      .setColor(0x8e44ad)
-      .setDescription(lines.join('\n'))
-      .setFooter({ text: 'NZCFL Recruiting' })
-      .setTimestamp();
+      .setDescription(lines.join('\n'));
 
     return interaction.editReply({ embeds: [embed] });
   },

@@ -1,4 +1,6 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { findMatchingTeam } = require('../utils/sheets');
 const { getLatestLeagueData } = require('../utils/data');
 const {
   loadCrootRankings,
@@ -21,7 +23,7 @@ module.exports = {
 
   async execute(interaction) {
     await interaction.deferReply();
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.teams) {
       return interaction.editReply('❌ No league data loaded.');
     }
@@ -50,15 +52,15 @@ module.exports = {
 
     const topFits = recruit.fits
       .slice(0, 8)
-      .map((fit) => `**#${fit.fitRank}** ${fit.school}`);
+      .map((fit) => `${rankTag(fit.fitRank)}  **${fit.school}**`);
     const valueProfile = findCrootValuesByName(crootValues, recruit.name);
     const topValues = (valueProfile?.values || [])
       .slice(0, 3)
       .map((value) => value.label);
 
-    const embed = new EmbedBuilder()
-      .setColor(0x2b4b8c)
-      .setTitle(`⭐ ${recruit.name}`)
+    const committedTeam = findMatchingTeam(leagueData, recruit.committed.replace(/\s*\(WO\)$/i, ''));
+    const embed = card('Recruit profile', { team: committedTeam, color: palette.gold })
+      .setTitle(`${recruit.name}`)
       .setDescription(
         [
           recruit.rank ? `Overall: **#${recruit.rank}**` : 'Overall: **Unranked**',
@@ -68,16 +70,14 @@ module.exports = {
       )
       .addFields(
         {
-          name: 'Top Values',
+          name: 'Top priorities',
           value: topValues.length ? topValues.join(' • ') : '—',
         },
         {
-          name: 'Best Fits',
+          name: 'Best fits',
           value: topFits.length ? topFits.join('\n') : '—',
         }
-      )
-      .setFooter({ text: 'Croot Rankings + Recruits tabs' })
-      .setTimestamp();
+      );
 
     return interaction.editReply({ embeds: [embed] });
   },

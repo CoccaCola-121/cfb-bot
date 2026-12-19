@@ -59,12 +59,20 @@ function loadNumeric(value) {
   return Number.isFinite(num) ? num : null;
 }
 
+// Keep derived fits only as long as the same sheet rows and export are live.
+const rankingCache = new WeakMap();
+const allSchools = {};
 async function loadCrootRankings(leagueData) {
   const rows = await fetchSheetCsv(CROOT_RANKINGS_SHEET_ID, CROOT_RANKINGS_GID, true);
-  if (!Array.isArray(rows) || !rows.length) {
-    return { recruits: [], schoolColumns: [] };
-  }
+  if (!Array.isArray(rows) || !rows.length) return { recruits: [], schoolColumns: [] };
+  if (!rankingCache.has(rows)) rankingCache.set(rows, new WeakMap());
+  const cache = rankingCache.get(rows);
+  const key = leagueData || allSchools;
+  if (!cache.has(key)) cache.set(key, parseCrootRankings(rows, leagueData));
+  return cache.get(key);
+}
 
+function parseCrootRankings(rows, leagueData) {
   let headerIdx = -1;
   for (let i = 0; i < Math.min(rows.length, 5); i += 1) {
     const cleaned = (rows[i] || []).map(cleanHeaderKey);
@@ -93,26 +101,41 @@ async function loadCrootRankings(leagueData) {
   const active = leagueData?.teams ? getActiveTeamIndex(leagueData) : null;
   const schoolColumns = getSchoolColumns(header, committedCol)
     .filter(({ school }) => !active || active.has(normalize(school)));
+  // Resolve an entire school's column once. /compatiblecroots can then
+  // read it directly instead of sorting 100 schools for every prospect.
+  const columnsByTeam = new WeakMap();
+  function fitForTeam(row, team) {
+    if (!columnsByTeam.has(team)) {
+      columnsByTeam.set(team, schoolColumns.filter(col => matchesTeam(col.school, team)));
+    }
+    let best = null;
+    for (const { school, index } of columnsByTeam.get(team)) {
+      const fitRank = loadNumeric(row[index]);
+      if (fitRank > 0 && (!best || fitRank < best.fitRank)) best = { school, fitRank };
+    }
+    return best;
+  }
+
   const recruits = rows
     .slice(headerIdx + 1)
     .map((row) => {
       const name = String(row[nameCol] || '').trim();
       if (!name) return null;
 
-      const fits = schoolColumns
-        .map(({ school, index }) => ({
-          school,
-          fitRank: loadNumeric(row[index]),
-        }))
-        .filter((entry) => entry.fitRank > 0)
-        .sort((a, b) => a.fitRank - b.fitRank);
-
+      // Only an individual recruit's profile needs the full sorted list.
+      let fits;
       return {
         rank: loadNumeric(row[rankCol]),
         name,
         pos: normalizePos(row[posCol]),
         committed: String(row[committedCol] || '').trim(),
-        fits,
+        fitForTeam: team => fitForTeam(row, team),
+        get fits() {
+          return fits ??= schoolColumns
+            .map(({ school, index }) => ({ school, fitRank: loadNumeric(row[index]) }))
+            .filter(entry => entry.fitRank > 0)
+            .sort((a, b) => a.fitRank - b.fitRank);
+        },
       };
     })
     .filter(Boolean);
@@ -120,12 +143,18 @@ async function loadCrootRankings(leagueData) {
   return { recruits, schoolColumns };
 }
 
+const valueCache = new WeakMap();
 async function loadCrootValues() {
   const rows = await fetchSheetCsv(CROOT_RANKINGS_SHEET_ID, CROOT_RECRUITS_GID, true);
   if (!Array.isArray(rows) || !rows.length) {
     return [];
   }
 
+  if (!valueCache.has(rows)) valueCache.set(rows, parseValues(rows));
+  return valueCache.get(rows);
+}
+
+function parseValues(rows) {
   let headerIdx = -1;
   for (let i = 0; i < Math.min(rows.length, 8); i += 1) {
     const cleaned = (rows[i] || []).map(cleanHeaderKey);
@@ -167,11 +196,20 @@ async function loadCrootValues() {
     .filter(Boolean);
 }
 
+const valueIndexes = new WeakMap();
 function findCrootValuesByName(crootValues, query) {
   const needle = normalize(query);
   if (!needle) return null;
 
-  const exact = crootValues.find((entry) => normalize(entry.name) === needle);
+  if (!valueIndexes.has(crootValues)) {
+    const index = new Map();
+    for (const entry of crootValues) {
+      const key = normalize(entry.name);
+      if (!index.has(key)) index.set(key, entry);
+    }
+    valueIndexes.set(crootValues, index);
+  }
+  const exact = valueIndexes.get(crootValues).get(needle);
   if (exact) return exact;
 
   const startsWith = crootValues.find((entry) => normalize(entry.name).startsWith(needle));
@@ -218,6 +256,7 @@ function resolveRecruitingTeam(leagueData, query) {
 
 function getFitForTeam(recruit, team) {
   if (!recruit || !team) return null;
+  if (recruit.fitForTeam) return recruit.fitForTeam(team);
   return recruit.fits.find((fit) => matchesTeam(fit.school, team)) || null;
 }
 

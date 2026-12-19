@@ -19,10 +19,11 @@
 //    • A team with 3+ top-15 ranks is marked as an "App School" 🎓
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { CONFERENCE_CHOICES } = require('../config/conferences');
 const {
-  getLatestLeagueData, getCurrentSeason, getTeamName, getTeamLogoUrl, getTeamColor, getConferenceLogoUrl, getConferenceColor,
+  getLatestLeagueData, getCurrentSeason, getTeamName,
   getConferenceName, getConferenceAbbrevFromName,
 } = require('../utils/data');
 const { normalize, matchesTeam, safeNum, getActiveTeamIndex } = require('../utils/sheets');
@@ -223,7 +224,7 @@ module.exports = {
 
   async execute(interaction) {
     await interaction.deferReply();
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     const targetYear = process.env.NZCFL_INFO_YEAR || getCurrentSeason(leagueData) || 2064;
     const active = leagueData?.teams ? getActiveTeamIndex(leagueData) : null;
 
@@ -294,16 +295,11 @@ module.exports = {
       const confName   = getConferenceName(leagueData, team.cid);
       const confAbbrev = getConferenceAbbrevFromName(confName);
 
-      const embed = new EmbedBuilder()
-        .setTitle(`📊 ${getTeamName(team)} — ${targetYear} Category Rankings`)
-        .setColor(getTeamColor(team, 0x27ae60))
+      const embed = card('Value board', { season: targetYear, team })
+        .setTitle(`${getTeamName(team)}`)
         .setDescription(`Conference: **${confAbbrev}**\n${avgLine}\n${appLine}`)
-        .addFields(fields)
-        .setFooter({ text: 'NZCFL Info' })
-        .setTimestamp();
+        .addFields(fields);
 
-      const logo = getTeamLogoUrl(team);
-      if (logo) embed.setThumbnail(logo);
       return interaction.editReply({ embeds: [embed] });
     }
 
@@ -352,7 +348,7 @@ module.exports = {
         .map((e) => ({ team: e.team, rank: e.rank, value: e.rank }))
         .sort((a, b) => a.rank - b.rank);
 
-      titleSuffix = `${cat.label} — ${targetYear}`;
+      titleSuffix = `${cat.label}`;
     }
 
     // Conference filter (rank within filtered list becomes 1, 2, 3…)
@@ -374,24 +370,16 @@ module.exports = {
       const displayRank = confFilter ? idx + 1 : e.rank;
       const appBadge    = isAppSchool(appMap, e.team) ? ' ⭐' : '';
       if (isAverageMode) {
-        return `\`${String(displayRank).padStart(3)}.\` **${e.team}**${appBadge} — ${e.value.toFixed(2)}`;
+        return `${rankTag(displayRank)}  **${e.team}**${appBadge} — ${e.value.toFixed(2)}`;
       }
       // Category mode: no redundant ordinal; bold team name if top-15
       const teamDisplay = displayRank <= APP_SCHOOL_THRESHOLD ? `**${e.team}**` : e.team;
-      return `\`${String(displayRank).padStart(3)}.\` ${teamDisplay}${appBadge}`;
+      return `${rankTag(displayRank)}  ${teamDisplay}${appBadge}`;
     });
 
-    const embed = new EmbedBuilder()
-      .setTitle(`📊 NZCFL ${titleSuffix}${confFilter ? ` · ${confFilter}` : ''}`)
-      .setColor(confFilter ? getConferenceColor(leagueData, confFilter) : 0x27ae60)
-      .setDescription(`${lines.join('\n')}\n\n⭐ = App School (${APP_SCHOOL_REQUIRED_COUNT}+ top-${APP_SCHOOL_THRESHOLD} ranks)`)
-      .setFooter({ text: 'NZCFL Info' })
-      .setTimestamp();
-
-    if (confFilter && leagueData) {
-      const logo = getConferenceLogoUrl(leagueData, confFilter);
-      if (logo) embed.setThumbnail(logo);
-    }
+    const embed = card('Value board', { season: targetYear, league: leagueData, conference: confFilter, color: palette.gold })
+      .setTitle(`${titleSuffix}${confFilter ? ` · ${confFilter}` : ''}`)
+      .setDescription(`${lines.join('\n')}\n\n⭐ = App School (${APP_SCHOOL_REQUIRED_COUNT}+ top-${APP_SCHOOL_THRESHOLD} ranks)`);
 
     return interaction.editReply({ embeds: [embed] });
   },

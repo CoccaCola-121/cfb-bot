@@ -15,7 +15,8 @@
 // Pulls the same canonical game ledger as /h2h and /streaks via utils/h2h.js.
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { findMatchingTeam } = require('../utils/sheets');
 
 const {
@@ -28,13 +29,10 @@ const {
 } = require('../utils/h2h');
 
 const { recordVs, dominanceScore } = require('../utils/streakEngine');
-const { coachAttribution } = require('../utils/coachTenures');
 const { getUserCoachName, getUserTeam } = require('../utils/userMap');
 const {
   getLatestLeagueData,
   getTeamName,
-  getTeamLogoUrl,
-  getTeamColor,
 } = require('../utils/data');
 
 const MIN_GAMES = 3;
@@ -101,7 +99,7 @@ function trimField(text, max = 1024) {
 // ─── Mode handlers ──────────────────────────────────────────
 
 async function teamMode(interaction) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
     : null;
@@ -113,7 +111,7 @@ async function teamMode(interaction) {
   }
 
   const myName = getTeamName(myTeam);
-  const allGames = await loadAllGames();
+  const allGames = await loadAllGames({ league: leagueData });
   const subjectFn  = teamSubjectFn(myName, leagueData);
   const rawOpponentFn = teamOpponentFn(myName, leagueData);
   const opponentFn = (g) => displayTeamAbbrev(rawOpponentFn(g), leagueData);
@@ -136,31 +134,21 @@ async function teamMode(interaction) {
   const sonsText    = sons.length    ? sons.map(fmtRow).join('\n')    : null;
   const fathersText = fathers.length ? fathers.map(fmtRow).join('\n') : null;
 
-  const embed = new EmbedBuilder()
-    .setTitle(`🌳 ${myName} · Family Tree`)
-    .setColor(getTeamColor(myTeam, 0x16a085))
+  const embed = card('Family tree', { team: myTeam })
+    .setTitle(`${myName}`)
     .setDescription(
-      `Opponents are ranked by **dominance** *(margin × log₂(games+1))*. Need ≥ ${MIN_GAMES} games to qualify.`,
+      `At least ${MIN_GAMES} meetings  ·  Ranked by win margin × log₂(games + 1)`,
     )
     .addFields(
       { name: '👨‍👦 Sons (you dominate)',  value: trimField(sonsText)    },
       { name: '🧓 Fathers (they dominate)', value: trimField(fathersText) },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
-
-  if (myTeam && getTeamLogoUrl) {
-    const logo = getTeamLogoUrl(myTeam);
-    if (logo) embed.setThumbnail(logo);
-  }
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }
 
 async function coachMode(interaction) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myCoach = getUserCoachName(interaction.user.id);
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
@@ -172,8 +160,8 @@ async function coachMode(interaction) {
     );
   }
 
-  const allGames = await loadAllGames();
-  const hydrated = await hydrateCoachPerspective(allGames, myCoach);
+  const allGames = await loadAllGames({ league: leagueData });
+  const hydrated = await hydrateCoachPerspective(allGames, myCoach, leagueData);
 
   if (!hydrated.length) {
     return interaction.editReply(
@@ -185,21 +173,9 @@ async function coachMode(interaction) {
   // identity when known — which matches /h2h coach mode.
   const enriched = [];
   for (const g of hydrated) {
-    const oppTeam = sameTeam(g.teamA, g.__subjectTeam, leagueData)
-      ? g.teamB
-      : g.teamA;
-
-    let oppCoach = null;
-    try {
-      oppCoach = await coachAttribution(oppTeam, g.year, g.week);
-    } catch {
-      oppCoach = null;
-    }
-
+    const { __opponentTeam: oppTeam, __opponentCoach: oppCoach } = g;
     enriched.push({
       ...g,
-      __opponentTeam: oppTeam,
-      __opponentCoach: oppCoach,
       __opponentLabel: oppCoach || displayTeamAbbrev(oppTeam, leagueData),
     });
   }
@@ -215,20 +191,15 @@ async function coachMode(interaction) {
   const sonsText    = sons.length    ? sons.map(fmtRow).join('\n')    : null;
   const fathersText = fathers.length ? fathers.map(fmtRow).join('\n') : null;
 
-  const embed = new EmbedBuilder()
-    .setTitle(`🌳 ${myCoach} · Career Family Tree`)
-    .setColor(getTeamColor(myTeam, 0x9b59b6))
+  const embed = card('Career family tree', { team: myTeam })
+    .setTitle(`${myCoach}`)
     .setDescription(
-      `Opponents are ranked by **dominance** *(margin × log₂(games+1))*. Need ≥ ${MIN_GAMES} games to qualify.`,
+      `At least ${MIN_GAMES} meetings  ·  Ranked by win margin × log₂(games + 1)`,
     )
     .addFields(
       { name: '👨‍👦 Sons (you dominate)',  value: trimField(sonsText)    },
       { name: '🧓 Fathers (they dominate)', value: trimField(fathersText) },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }

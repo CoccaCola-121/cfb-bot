@@ -26,8 +26,8 @@ const {
   getTeamName,
 } = require('./data');
 const { getWeekLabel } = require('./weekLabels');
-const { matchesTeam } = require('./sheets');
-const { coachAttribution, coachAliasesFor } = require('./coachTenures');
+const { findMatchingTeam, shareActiveTeam } = require('./sheets');
+const { loadCoachLookup, coachAliasesFor } = require('./coachTenures');
 const overrides = require('./h2hOverrides');
 
 // Sheet wiring — H2H lives in its own sheet, separate from the league Stats
@@ -52,18 +52,6 @@ const STATS_TAB =
 const STATS_GID =
   process.env.H2H_GID || process.env.NZCFL_H2H_GID || H2H_GID_DEFAULT;
 
-// One-time visibility — log which source each value came from so a stale
-// shell env never silently hijacks the sheet again.
-console.log(
-  `[h2h] config · sheet=${SHEET_ID} (from ${
-    process.env.H2H_SHEET_ID ? 'H2H_SHEET_ID' :
-    process.env.NZCFL_H2H_SHEET_ID ? 'NZCFL_H2H_SHEET_ID' : 'hardcoded default'
-  }) · gid=${STATS_GID} (from ${
-    process.env.H2H_GID ? 'H2H_GID' :
-    process.env.NZCFL_H2H_GID ? 'NZCFL_H2H_GID' : 'hardcoded default'
-  }) · tab=${STATS_TAB}`,
-);
-
 // ============================================================
 // Name helpers
 // ============================================================
@@ -82,28 +70,13 @@ function normKey(value) {
 // renamed school, etc.) just return the trimmed input.
 function canonicalTeamName(name, leagueData) {
   if (!name) return null;
-  const ld = leagueData || getLatestLeagueData();
-  const trimmed = String(name).trim();
-  if (!ld?.teams) return trimmed;
-  for (const t of ld.teams) {
-    if (t.disabled) continue;
-    if (matchesTeam(trimmed, t)) return getTeamName(t);
-  }
-  return trimmed;
+  const match = findMatchingTeam(leagueData, name);
+  return match ? getTeamName(match) : String(name).trim();
 }
 
-// True iff two strings name the same team. Tries direct normalised compare
-// first, then any team in league JSON whose alias set contains both strings.
 function sameTeam(a, b, leagueData) {
   if (!a || !b) return false;
-  if (normKey(a) === normKey(b)) return true;
-  const ld = leagueData || getLatestLeagueData();
-  if (!ld?.teams) return false;
-  for (const t of ld.teams) {
-    if (t.disabled) continue;
-    if (matchesTeam(a, t) && matchesTeam(b, t)) return true;
-  }
-  return false;
+  return normKey(a) === normKey(b) || shareActiveTeam(leagueData, a, b);
 }
 
 function coachMatches(input, actual) {
@@ -204,7 +177,7 @@ function findHeaderIndex(header, candidates) {
   return -1;
 }
 
-function parseCsvGameRow(row, header = []) {
+function gameParser(header = []) {
   const yearIdx = findHeaderIndex(header, ['Year']);
   const weekIdx = findHeaderIndex(header, ['Week']);
   const leftTeamIdx = findHeaderIndex(header, ['Left Team', 'Team 1']);
@@ -220,24 +193,24 @@ function parseCsvGameRow(row, header = []) {
     leftScoreIdx !== -1 &&
     rightScoreIdx !== -1
   ) {
-    return {
+    return row => ({
       year: Number(row[yearIdx]),
       rawWeek: row[weekIdx],
       teamA: String(row[leftTeamIdx] || '').trim(),
       teamB: String(row[rightTeamIdx] || '').trim(),
       scoreA: Number(row[leftScoreIdx]),
       scoreB: Number(row[rightScoreIdx]),
-    };
+    });
   }
 
-  return {
+  return row => ({
     year: Number(row[0]),
     rawWeek: row[1],
     teamA: String(row[4] || '').trim(),
     teamB: String(row[5] || '').trim(),
     scoreA: Number(row[6]),
     scoreB: Number(row[7]),
-  };
+  });
 }
 
 // ============================================================
@@ -249,84 +222,32 @@ async function loadCsvGames() {
     console.warn('[h2h] H2H_SHEET_ID not configured; skipping CSV load');
     return [];
   }
-  console.log(
-    `[h2h] csv load · sheet=${SHEET_ID.slice(0, 8)}… gid=${STATS_GID || '(none)'} tab=${STATS_TAB}`,
-  );
-
-  const attempts = [];
-  if (STATS_GID) attempts.push({ tabId: STATS_GID, byGid: true });
-  if (STATS_TAB) attempts.push({ tabId: STATS_TAB, byGid: false });
-
-  let bestGames = [];
-
-  for (const { tabId, byGid } of attempts) {
-    let rows;
+  // Some workbooks have a stale tab or gid. Keep choosing the fuller
+  // source (gid wins ties), but do not wait for one before starting the other.
+  const attempts = [[STATS_GID, true], [STATS_TAB, false]].filter(([id]) => id);
+  const results = await Promise.all(attempts.map(async ([id, byGid]) => {
     try {
-      rows = await fetchSheetCsvCached(SHEET_ID, tabId, byGid);
-    } catch (err) {
-      console.warn(
-        `[h2h]   ${byGid ? 'gid' : 'tab'}=${tabId} → fetch FAILED: ${err.message}`,
-      );
-      continue;
-    }
-    console.log(
-      `[h2h]   ${byGid ? 'gid' : 'tab'}=${tabId} → ${rows?.length ?? 0} rows`,
-    );
-
-    if (!Array.isArray(rows) || rows.length < 2) {
-      console.log('[h2h]     skipping — not enough rows');
-      continue;
-    }
-
-    const header = rows[0] || [];
-    console.log(`[h2h]     header: ${JSON.stringify(header.slice(0, 12))}`);
-    if (rows[1]) {
-      console.log(`[h2h]     row[1]: ${JSON.stringify(rows[1].slice(0, 12))}`);
-    }
-
-    const games = [];
-    let dropMissingFields = 0;
-    let dropBadWeek = 0;
-    let dropDash = 0;
-
-    for (let i = 1; i < rows.length; i++) {
-      const parsed = parseCsvGameRow(rows[i] || [], header);
-      const { week, weekLabel } = parseWeekCell(parsed.rawWeek);
-
-      if (!Number.isFinite(parsed.year) || !parsed.teamA || !parsed.teamB) {
-        dropMissingFields++; continue;
+      const rows = await fetchSheetCsvCached(SHEET_ID, id, byGid);
+      if (rows.length < 2) return [];
+      const parse = gameParser(rows[0]);
+      const games = [];
+      for (let i = 1; i < rows.length; i++) {
+        const parsed = parse(rows[i]);
+        const { week, weekLabel } = parseWeekCell(parsed.rawWeek);
+        if (!Number.isFinite(parsed.year) || !Number.isFinite(week)) continue;
+        if (!parsed.teamA || !parsed.teamB || parsed.teamA === '-' || parsed.teamB === '-') continue;
+        games.push(makeGame({ ...parsed, week, weekLabel, source: 'csv' }));
       }
-      if (!Number.isFinite(week)) { dropBadWeek++; continue; }
-      if (parsed.teamA === '-' || parsed.teamB === '-') { dropDash++; continue; }
-
-      games.push(
-        makeGame({
-          year: parsed.year,
-          week,
-          weekLabel,
-          teamA: parsed.teamA,
-          teamB: parsed.teamB,
-          scoreA: parsed.scoreA,
-          scoreB: parsed.scoreB,
-          source: 'csv',
-        })
-      );
+      return games;
+    } catch (error) {
+      console.warn('[h2h] Failed to read game history:', error.message);
+      return [];
     }
-
-    console.log(
-      `[h2h]     kept ${games.length} games · dropped ` +
-      `missingFields=${dropMissingFields} badWeek=${dropBadWeek} dash=${dropDash}`,
-    );
-
-    if (games.length > bestGames.length) bestGames = games;
-  }
-
-  console.log(`[h2h] csv load → ${bestGames.length} games total`);
-  return bestGames;
+  }));
+  return results.reduce((best, games) => games.length > best.length ? games : best, []);
 }
 
-function loadJsonGames() {
-  const data = getLatestLeagueData();
+function loadJsonGames(data) {
   if (!data) return [];
 
   const currentSeason = getCurrentSeason(data);
@@ -383,23 +304,35 @@ function loadOverrideGames() {
 // loadAllGames (cached)
 // ============================================================
 
-let cached = null;
-let cachedAt = 0;
+let histories = new WeakMap();
+const noLeague = {};
 const TTL_MS = 60_000;
 
-async function loadAllGames({ force = false } = {}) {
-  if (!force && cached && Date.now() - cachedAt < TTL_MS) {
-    return cached;
-  }
+async function loadAllGames({ force = false, league } = {}) {
+  if (league === undefined) league = await getLatestLeagueData();
+  const key = league || noLeague;
+  const hit = histories.get(key);
+  if (!force && hit && Date.now() < hit.until) return hit.promise;
+  const entry = { until: Infinity };
+  entry.promise = buildHistory(league).then(games => {
+    entry.until = Date.now() + TTL_MS;
+    return games;
+  }, error => {
+    if (histories.get(key) === entry) histories.delete(key);
+    throw error;
+  });
+  histories.set(key, entry);
+  return entry.promise;
+}
 
+async function buildHistory(ld) {
   const csv = await loadCsvGames();
-  const json = loadJsonGames();
+  const json = loadJsonGames(ld);
   const ovr = loadOverrideGames();
 
   const all = [...csv, ...json, ...ovr];
 
   // Dedupe on (year, week, canonical-pair)
-  const ld = getLatestLeagueData();
   const seen = new Set();
   const dedup = [];
 
@@ -415,58 +348,11 @@ async function loadAllGames({ force = false } = {}) {
 
   dedup.sort((a, b) => (a.year - b.year) || (a.week - b.week));
 
-  // ─── Alias diagnostic ───────────────────────────────────────
-  // One-time dump per cache build: surface distinct CSV team strings that
-  // contain key tokens (michigan/spartan/wolverine), plus the league JSON's
-  // computed aliases for those teams. If the CSV strings don't appear in
-  // the alias set, that's why H2H lookups are returning too few games.
-  try {
-    const { getTeamAliases } = require('./sheets');
-    const tokens = ['michigan', 'spartan', 'wolverine'];
-    const distinct = new Map(); // string → count
-    for (const g of dedup) {
-      for (const s of [g.teamA, g.teamB]) {
-        if (!s) continue;
-        const lower = String(s).toLowerCase();
-        if (tokens.some((t) => lower.includes(t))) {
-          distinct.set(s, (distinct.get(s) || 0) + 1);
-        }
-      }
-    }
-    const sorted = [...distinct.entries()].sort((a, b) => b[1] - a[1]);
-    console.log(`[h2h] alias diag · distinct strings (michigan/spartan/wolverine): ${sorted.length}`);
-    for (const [name, count] of sorted.slice(0, 30)) {
-      console.log(`[h2h]   "${name}" × ${count}`);
-    }
-
-    if (ld?.teams) {
-      for (const t of ld.teams) {
-        if (t.disabled) continue;
-        const region = String(t.region || '').toLowerCase();
-        const name = String(t.name || '').toLowerCase();
-        if (
-          tokens.some((tok) => region.includes(tok) || name.includes(tok))
-        ) {
-          const aliases = [...getTeamAliases(t)];
-          console.log(
-            `[h2h]   league team: ${t.region} ${t.name} (abbrev=${t.abbrev}) → aliases=${JSON.stringify(aliases)}`,
-          );
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[h2h] alias diag failed:', err.message);
-  }
-  // ────────────────────────────────────────────────────────────
-
-  cached = dedup;
-  cachedAt = Date.now();
   return dedup;
 }
 
 function invalidateCache() {
-  cached = null;
-  cachedAt = 0;
+  histories = new WeakMap();
 }
 
 // ============================================================
@@ -492,20 +378,20 @@ function teamOpponentFn(team, leagueData) {
 }
 
 // Decide whether `coach` was on a side of `game`, honouring overrides.
-async function coachSideForGame(game, coach) {
+function coachSideForGame(game, coach, lookup, league) {
   const exclude = (overrides.excludeForCoach || []).find(
     (o) =>
       coachMatches(coach, o.coach) &&
       (o.year === undefined || o.year === game.year) &&
       (o.week === undefined || o.week === game.week) &&
       (o.team === undefined ||
-        sameTeam(o.team, game.teamA) ||
-        sameTeam(o.team, game.teamB))
+        sameTeam(o.team, game.teamA, league) ||
+        sameTeam(o.team, game.teamB, league))
   );
   if (exclude) return null;
 
-  const aCoach = await coachAttribution(game.teamA, game.year, game.week);
-  const bCoach = await coachAttribution(game.teamB, game.year, game.week);
+  const aCoach = lookup(game.teamA, game.year, game.week);
+  const bCoach = lookup(game.teamB, game.year, game.week);
 
   if (coachMatches(coach, aCoach)) return game.teamA;
   if (coachMatches(coach, bCoach)) return game.teamB;
@@ -515,17 +401,21 @@ async function coachSideForGame(game, coach) {
 // Take a flat games[] and tag each game with which side `coach` was on.
 // Drops games where attribution is null. Returned games carry hidden fields:
 //   __subjectTeam, __subjectCoach, __subjectResult ('win'|'loss'|null)
-async function hydrateCoachPerspective(games, coach) {
+async function hydrateCoachPerspective(games, coach, league) {
+  const lookup = await loadCoachLookup(league);
   const out = [];
   for (const game of games || []) {
-    const side = await coachSideForGame(game, coach);
+    const side = coachSideForGame(game, coach, lookup, league);
     if (!side) continue;
+    const opponent = side === game.teamA ? game.teamB : game.teamA;
     out.push({
+      __opponentTeam: opponent,
+      __opponentCoach: lookup(opponent, game.year, game.week),
       ...game,
       __subjectTeam: side,
       __subjectCoach: coach,
       __subjectResult: game.winner
-        ? sameTeam(game.winner, side)
+        ? sameTeam(game.winner, side, league)
           ? 'win'
           : 'loss'
         : null,
@@ -541,7 +431,7 @@ function coachSubjectFn() {
 function coachOpponentTeamFn() {
   return (g) => {
     if (!g.__subjectTeam) return null;
-    return sameTeam(g.teamA, g.__subjectTeam) ? g.teamB : g.teamA;
+    return g.__opponentTeam;
   };
 }
 

@@ -248,3 +248,34 @@ test('compatibleteams uses active team count even if the export retains inactive
   });
   assert.match(result, /Max is \*\*100\*\*/);
 });
+
+test('teamstats starts independent lookups together and reuses every sheet on a second request', async t => {
+  invalidateSheetCache();
+  t.after(() => invalidateSheetCache());
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    const tab = url.searchParams.get('sheet') || url.searchParams.get('gid');
+    calls.push(tab);
+    await gate;
+    const rows = {
+      '2064 Recruiting': [header, ['1', 'Old Label', 'QB', '18', '56', '91', 'TCU']],
+      'Previous': [['Week 6', 'Rank'], ['TCU', '3']],
+      '1039825625': [['School', 'Conference', 'SOS', 'Open'], ['TCU', 'B12', '9', '5']],
+    };
+    return new Response(csv(rows[tab] || [rankings[0], ['4', 'TCU', '5.300', '1']]));
+  });
+  const command = loadCommand('teamstats', activeLeague);
+  const first = execute(command, 'TCU');
+  await new Promise(resolve => setImmediate(resolve));
+  const started = calls.length;
+  release();
+  const card = await first;
+  assert.equal(started, 4);
+  assert.match(card.title, /#3/);
+  assert.match(card.fields.find(f => f.name === 'Recruiting').value, /Open scholarships: \*\*5\*\*/);
+  assert.deepEqual(await execute(command, 'TCU'), card);
+  assert.equal(calls.length, 4);
+});

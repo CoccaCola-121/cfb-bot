@@ -1,5 +1,6 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const zlib = require('zlib');
+const { card, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { invalidateCache: invalidateHistory } = require('../utils/h2h');
 const { saveLeagueData } = require('../utils/data');
 const { invalidateSheetCache } = require('../utils/sheetCache');
 const { requireBotAdmin } = require('../utils/permissions');
@@ -8,21 +9,10 @@ const NZCFL_EXPORT_CHANNEL_ID = process.env.NZCFL_EXPORT_CHANNEL_ID || '58559575
 const RECENT_EXPORT_MESSAGE_LIMIT = 50;
 const EXPORT_URL_REGEX = /https?:\/\/\S+/gi;
 
-async function downloadJsonText(url, filename) {
-  const res = await fetch(url);
+async function downloadExport(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(90_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-  const buffer = Buffer.from(await res.arrayBuffer());
-
-  const isGzipped =
-    (filename && filename.toLowerCase().endsWith('.gz')) ||
-    (buffer[0] === 0x1f && buffer[1] === 0x8b);
-
-  if (isGzipped) {
-    return zlib.gunzipSync(buffer).toString('utf8');
-  }
-
-  return buffer.toString('utf8');
+  return res.arrayBuffer();
 }
 
 function isSupportedExportFilename(filename = '') {
@@ -115,7 +105,7 @@ module.exports = {
     const url = interaction.options.getString('url');
     const label = interaction.options.getString('label') || `week_${Date.now()}`;
 
-    let jsonText;
+    let upload;
     let sourceDesc;
 
     try {
@@ -126,53 +116,41 @@ module.exports = {
           return interaction.editReply('❌ File must be `.json` or `.json.gz`.');
         }
 
-        jsonText = await downloadJsonText(attachment.url, attachment.name);
+        upload = await downloadExport(attachment.url);
         sourceDesc = `📎 ${attachment.name}`;
       } else if (url) {
-        jsonText = await downloadJsonText(url, url);
+        upload = await downloadExport(url);
         sourceDesc = '🔗 URL';
       } else {
         const latestExport = await findLatestExportFromChannel(interaction);
-        jsonText = await downloadJsonText(latestExport.url, latestExport.url);
+        upload = await downloadExport(latestExport.url);
         sourceDesc = `${latestExport.sourceDesc} from <#${NZCFL_EXPORT_CHANNEL_ID}>`;
       }
     } catch (err) {
-      return interaction.editReply(`❌ Failed to download/decompress the file: ${err.message}`);
+      return interaction.editReply(`❌ Failed to download the file: ${err.message}`);
     }
 
-    let parsed;
+    let savedFile, league;
     try {
-      parsed = JSON.parse(jsonText);
-    } catch {
-      return interaction.editReply(
-        "❌ That file isn't valid JSON. Make sure you exported from football-gm correctly."
-      );
-    }
-
-    if (!parsed || !Array.isArray(parsed.teams)) {
-      return interaction.editReply(
-        '❌ This does not look like a valid football-gm export. No `teams` array found.'
-      );
-    }
-
-    let savedFile;
-    try {
-      savedFile = saveLeagueData(jsonText, label);
+      ({ filename: savedFile, league } = await saveLeagueData(upload, label));
     } catch (err) {
-      return interaction.editReply(`❌ Failed to save the data: ${err.message}`);
+      console.error('League import failed:', err.message);
+      const reason = err instanceof SyntaxError || err.code?.startsWith('Z_')
+        ? 'The file contains invalid JSON or gzip data.'
+        : err.message;
+      return interaction.editReply(`❌ Could not load the export. ${reason}`);
     }
-
     invalidateSheetCache();
+    invalidateHistory();
 
-    const embed = new EmbedBuilder()
-      .setTitle('✅ League data loaded')
-      .setColor(0x2ecc71)
+    const embed = card('Weekly export', { season: league.gameAttributes?.season, color: palette.green })
+      .setTitle('League data loaded')
+      .setDescription(`**${league.teams.filter(team => !team.disabled).length}** active teams  ·  **${league.games?.length ?? 0}** games`)
       .addFields(
-        { name: '📂 Source', value: sourceDesc, inline: true },
-        { name: '💾 Saved as', value: savedFile, inline: true }
+        { name: 'Source', value: sourceDesc, inline: true },
+        { name: 'Saved as', value: savedFile, inline: true }
       )
-      .setFooter({ text: `Loaded by ${interaction.user.username}` })
-      .setTimestamp();
+      .setFooter({ text: `Loaded by ${interaction.user.username}` });
 
     return interaction.editReply({ embeds: [embed] });
   },

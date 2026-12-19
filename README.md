@@ -2,7 +2,13 @@
 
 A Discord bot for the NZCFL — a 100-team college football league simulated in [Football-GM / ZenGM](https://zengm.com/football/). It serves stats, standings, schedules, recruiting, coaching history, and league lore directly in Discord.
 
-Data sources:
+Open `/help` in Discord to browse enabled commands by category. Link your coach with `/iam` to use your current team as the default.
+
+- `/teamstats` opens a team card with buttons for the current schedule, recruiting class and injuries.
+- `/standings` opens a conference card with buttons for the overview and championship race.
+- The requester can change the public card. Other readers get their own private copy when they use a control.
+
+## Data sources
 
 - **Football-GM / ZenGM JSON exports** — uploaded after each weekly sim via `/loadweek`
 - **Google Sheets** (Coach Sheet, Resume Sheet, Rankings History, Recruiting Ranks, Value Sheet) — read live via the public gviz CSV endpoint, with a 5-minute in-process cache
@@ -18,9 +24,14 @@ cfb-bot/
 ├── deploy-commands.js      ← Registers slash commands with Discord
 ├── package.json
 ├── .env                    ← Secrets and IDs (never commit)
-├── commands/               ← 33 slash commands, one file each
+├── commands/               ← One file per slash command
 ├── utils/
-│   ├── data.js             ← League JSON loader, team/season helpers
+│   ├── cards.js            ← Shared Discord card layout and colors
+│   ├── navigation.js       ← Team and conference buttons, help menu routing
+│   ├── commands.js         ← Shared loader for startup and command registration
+│   ├── leagueStore.js      ← Weekly snapshots and in-memory cache
+│   ├── leagueWorker.js     ← Background export validation and preparation
+│   ├── data.js             ← Team, player and season helpers
 │   ├── sheets.js           ← gviz CSV fetcher + normalize()
 │   ├── sheetCache.js       ← Cached fetcher with TTL + request coalescing
 │   ├── natTitles.js        ← National champion year list
@@ -139,7 +150,7 @@ npm run deploy        # register slash commands (run once, and after adding new 
 npm start
 ```
 
-You should see a long list of `✅ Loaded command: /...` lines followed by `🏈 Bot is online as <name>`.
+You should see the enabled command count followed by `🏈 Bot is online as <name>`. Run `npm test` to check the bot offline.
 
 ---
 
@@ -152,7 +163,9 @@ After each league sim:
 3. Optionally pass a `label` (e.g. `week8`) so the file is named cleanly in `data/`.
 4. All stat/standings commands now reflect the new sim.
 
-`/loadweek` is restricted to mod roles defined in `.env`. The sheet cache is automatically invalidated on a successful load.
+`/loadweek` is restricted to mod roles defined in `.env`. The bot validates the upload before replacing the current file and refreshes its sheet and game history caches after a successful save.
+
+The bot keeps the two newest full exports on disk. At login, a worker prepares the latest export for lookups. Commands share that work through `await getLatestLeagueData()`. After ten idle minutes (configurable with `LEAGUE_CACHE_IDLE_MS`), the bot releases the parsed objects and retains a compressed copy of the fields used by commands. The next request can use that copy until the source file changes.
 
 ---
 

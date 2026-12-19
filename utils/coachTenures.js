@@ -2,7 +2,7 @@
 
 const { fetchSheetCsvCached } = require('./sheetCache');
 const { normalize, findMatchingTeam, canonicalTeamAlias } = require('./sheets');
-const { getLatestLeagueData, getTeamName } = require('./data');
+const { getTeamName } = require('./data');
 const overrides = require('./h2hOverrides');
 
 // Resume sheet — same defaults as the rest of the bot
@@ -19,9 +19,7 @@ const RESUME_GID =
 // Tab name fallback only used if no GID and no env override of name.
 const RESUME_TAB = process.env.NZCFL_RESUME_TAB || 'Resume';
 
-let cache = null;
-let coachByTeamYearCache = null;
-const attributionCache = new Map();
+const parsedResumes = new WeakMap();
 
 // ---------- helpers ----------
 
@@ -49,8 +47,6 @@ function findResumeHeaderRow(rows) {
 // ---------- load + parse ----------
 
 async function loadResume() {
-  if (cache) return cache;
-
   // Prefer GID-based fetch (matches other commands' usage of the same sheet).
   // Falls back to tab-name fetch if no GID is configured.
   const useGid = !!RESUME_GID;
@@ -66,6 +62,7 @@ async function loadResume() {
   }
   if (!rows || rows.length < 2) return [];
 
+  if (parsedResumes.has(rows)) return parsedResumes.get(rows);
   const headerRowIdx = findResumeHeaderRow(rows);
   if (headerRowIdx === -1) return [];
 
@@ -112,9 +109,7 @@ async function loadResume() {
     }
   }
 
-  cache = result;
-  coachByTeamYearCache = null;
-  attributionCache.clear();
+  parsedResumes.set(rows, result);
   return result;
 }
 
@@ -126,66 +121,36 @@ function coachAliasesFor(name) {
   return [base, base.replace('@', '')];
 }
 
-function canonicalTeamKey(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-
-  const aliased = canonicalTeamAlias(raw);
-  if (aliased && aliased !== raw) {
-    return normalize(aliased);
-  }
-
-  const leagueData = getLatestLeagueData();
-  const matched = findMatchingTeam(leagueData, raw);
-  if (matched) {
-    return normalize(getTeamName(matched));
-  }
-
-  return normalize(raw);
-}
-
-async function getCoachForTeamYear(team, year) {
+// One lookup table per command, so a long history scan never mixes two
+// versions of the resume sheet or performs file I/O inside the game loop.
+async function loadCoachLookup(league) {
   const rows = await loadResume();
-  const targetTeam = canonicalTeamKey(team);
-  const targetYear = Number(year);
-
-  if (!coachByTeamYearCache) {
-    coachByTeamYearCache = new Map();
-    for (const row of rows) {
-      if (!row?.team || !Number.isFinite(Number(row.year))) continue;
-      const key = `${Number(row.year)}|${canonicalTeamKey(row.team)}`;
-      if (!coachByTeamYearCache.has(key)) {
-        coachByTeamYearCache.set(key, row.coach || null);
-      }
+  const keys = new Map();
+  function teamKey(value) {
+    const raw = String(value || '').trim();
+    if (!keys.has(raw)) {
+      const aliased = canonicalTeamAlias(raw);
+      const matched = aliased === raw && findMatchingTeam(league, raw);
+      keys.set(raw, normalize(matched ? getTeamName(matched) : aliased));
     }
+    return keys.get(raw);
   }
 
-  return coachByTeamYearCache.get(`${targetYear}|${targetTeam}`) || null;
-}
-
-async function coachAttribution(team, year, week) {
-  const cacheKey = `${year}|${week}|${canonicalTeamKey(team)}`;
-  if (attributionCache.has(cacheKey)) {
-    return attributionCache.get(cacheKey);
+  const coaches = new Map();
+  for (const row of rows) {
+    if (!row.team || !Number.isFinite(row.year)) continue;
+    const key = `${row.year}|${teamKey(row.team)}`;
+    if (!coaches.has(key)) coaches.set(key, row.coach);
   }
-
-  // 1. override FIRST
-  const override = overrides.attributeCoach.find(
-    (o) => o.team === team && o.year === year && o.week === week
-  );
-  if (override) {
-    attributionCache.set(cacheKey, override.coach);
-    return override.coach;
-  }
-
-  // 2. fallback
-  const coach = await getCoachForTeamYear(team, year);
-  attributionCache.set(cacheKey, coach);
-  return coach;
+  return (team, year, week) => {
+    const override = overrides.attributeCoach.find(o =>
+      o.team === team && o.year === year && o.week === week);
+    if (override) return override.coach;
+    return coaches.get(`${Number(year)}|${teamKey(team)}`) || null;
+  };
 }
 
 module.exports = {
-  getCoachForTeamYear,
-  coachAttribution,
+  loadCoachLookup,
   coachAliasesFor,
 };

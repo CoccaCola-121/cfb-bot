@@ -2,13 +2,13 @@
 //  commands/injuries.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { buttons, beginView } = require('../utils/navigation');
+const { card, listFields } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getLatestPosition,
   getTeamName,
-  getTeamLogoUrl,
-  getTeamColor,
   getCurrentSeason,
 } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
@@ -239,13 +239,13 @@ function buildPlayThroughInfo(team, leagueData) {
 
   if (!Number.isFinite(weeks)) {
     return {
-      banner: `🧠 Play Through Injuries (${stageLabel}): **Unknown**`,
+      banner: `${stageLabel}  ·  Play-through setting unavailable`,
       weeks: null,
     };
   }
 
   return {
-    banner: `🧠 Play Through Injuries (${stageLabel}): **${formatPlayThroughThreshold(weeks)}**`,
+    banner: `${stageLabel}  ·  Play through injuries up to **${formatPlayThroughThreshold(weeks)}**`,
     weeks,
   };
 }
@@ -492,15 +492,15 @@ module.exports = {
         .setRequired(false)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData || !leagueData.teams || !leagueData.players) {
-      return interaction.editReply('❌ No league data loaded.');
+      return respond('❌ No league data loaded.');
     }
 
-    const teamArg = interaction.options.getString('team');
+    const teamArg = navigation?.key ?? interaction.options.getString('team');
     let team = null;
     let abbrev = null;
 
@@ -508,12 +508,12 @@ module.exports = {
       abbrev = teamArg.toUpperCase().trim();
       team = findTeamByAbbrev(leagueData, abbrev);
       if (!team) {
-        return interaction.editReply(`❌ No active team found with abbreviation **${abbrev}**.`);
+        return respond(`❌ No active team found with abbreviation **${abbrev}**.`);
       }
     } else {
       team = await getUserTeam(leagueData, interaction.user.id);
       if (!team) {
-        return interaction.editReply(
+        return respond(
           '❌ No team specified and no linked coach found. ' +
             'Pass a team (e.g. `team: MSU`) or run `/iam coach:<your name>` first.'
         );
@@ -578,51 +578,22 @@ module.exports = {
     const playingThrough = Number.isFinite(playThroughInfo.weeks) && playThroughInfo.weeks > 0
       ? injuredPlayers.filter((player) => player.gamesRemaining <= playThroughInfo.weeks)
       : [];
-    const lines = [playThroughInfo.banner];
-
+    const status = [playThroughInfo.banner];
     if (playingThrough.length) {
-      lines.push(`Playing through: **${playingThrough.map((player) => player.name).join(', ')}**`);
+      status.push(`Playing through  ·  **${playingThrough.map(player => player.name).join(', ')}**`);
     }
+    const injuries = injuredPlayers.map(p =>
+      `**${p.name}**  ·  ${p.slotText || p.pos} (${p.ovr}/${p.pot})\n${p.injury}  ·  ${formatInjuryLength(p.gamesRemaining)}`);
+    const shirts = redshirts.map(p => `**${p.name}**  ·  ${p.grade}  ·  ${p.slotText || p.pos} (${p.ovr}/${p.pot})`);
+    const embed = card('Injuries', { team, season: currentSeason })
+      .setTitle(getTeamName(team))
+      .setDescription(status.join('\n'))
+      .addFields(
+        ...listFields(`Injuries  ·  ${injuries.length}`, injuries, 'No current injuries.'),
+        ...listFields(`Redshirts  ·  ${shirts.length}`, shirts, 'No redshirts.'),
+      )
+      .setFooter({ text: explicitDepthFound ? 'OVR / POT  •  Depth chart roles' : 'OVR / POT  •  Estimated roles' });
 
-    lines.push('');
-
-    if (injuredPlayers.length) {
-      for (const p of injuredPlayers) {
-        const roleText = p.slotText || p.pos;
-        lines.push(
-          `**${p.name}** (${p.ovr}/${p.pot} ${roleText}) — **${p.injury}** • ${formatInjuryLength(p.gamesRemaining)}`
-        );
-      }
-    } else {
-      lines.push('*No current non-redshirt injuries.*');
-    }
-
-    if (redshirts.length) {
-      lines.push('');
-      lines.push('__Redshirts__');
-
-      for (const p of redshirts) {
-        const roleText = p.slotText || p.pos;
-        lines.push(`${p.name} — ${p.grade} (${p.ovr}/${p.pot} ${roleText})`);
-      }
-    }
-
-    const embed = new EmbedBuilder()
-      .setTitle(`🩹 ${getTeamName(team)} (${team.abbrev}) Injuries`)
-      .setColor(getTeamColor(team, 0xe67e22))
-      .setDescription(lines.join('\n'))
-      .setFooter({
-        text: explicitDepthFound
-          ? 'Football GM export • Play-through threshold from team settings • Starter slots from depth chart where available'
-          : 'Football GM export • Play-through threshold from team settings • Starter slots derived when chart unavailable',
-      })
-      .setTimestamp();
-
-    const teamLogo = getTeamLogoUrl(team);
-    if (teamLogo) {
-      embed.setThumbnail(teamLogo);
-    }
-
-    return interaction.editReply({ embeds: [embed] });
+    return respond({ embeds: [embed], components: buttons('team', 'injuries', team.abbrev, interaction.user.id) });
   },
 };

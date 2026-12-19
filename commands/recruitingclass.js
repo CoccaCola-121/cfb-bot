@@ -2,20 +2,15 @@
 //  commands/recruitingclass.js  — flexible header detection
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getLatestLeagueData, getCurrentSeason, getTeamName, getTeamLogoUrl, getTeamColor } = require('../utils/data');
+const { buttons, beginView } = require('../utils/navigation');
+const { card, listFields } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { getLatestLeagueData, getCurrentSeason, getTeamName } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
-const { getTeamClass, RANKS_SHEET_NAME } = require('../utils/recruitingClass');
+const { getTeamClass } = require('../utils/recruitingClass');
 const { normalizePos } = require('../utils/crootRankings');
 
-function ordinal(n) {
-  const num = Number(n); if (!Number.isFinite(num) || num <= 0) return '?';
-  const m = num % 100; if (m >= 11 && m <= 13) return `${num}th`;
-  switch (num % 10) {
-    case 1: return `${num}st`; case 2: return `${num}nd`;
-    case 3: return `${num}rd`; default: return `${num}th`;
-  }
-}
+const { ordinal } = require('../utils/teamRanks');
 
 function formatClassRank(rank, tied = false) {
   if (!rank) return '?';
@@ -46,25 +41,24 @@ module.exports = {
       opt.setName('team').setDescription('Team abbreviation, e.g. MSU (defaults to your linked team if you ran /iam)').setRequired(false)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
-    const leagueData = getLatestLeagueData();
-    if (!leagueData?.teams) return interaction.editReply('❌ No league data loaded.');
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
+    const leagueData = await getLatestLeagueData();
+    if (!leagueData?.teams) return respond('❌ No league data loaded.');
 
     const currentSeason    = Number(getCurrentSeason(leagueData));
-    const recruitSheetName = `${currentSeason} Recruiting`;
-    const teamArg = interaction.options.getString('team');
+    const teamArg = navigation?.key ?? interaction.options.getString('team');
     let abbrev = null;
     let team = null;
 
     if (teamArg) {
       abbrev = teamArg.toUpperCase().trim();
       team = leagueData.teams.find((t) => !t.disabled && String(t.abbrev || '').toUpperCase() === abbrev);
-      if (!team) return interaction.editReply(`❌ No active team with abbreviation **${abbrev}**.`);
+      if (!team) return respond(`❌ No active team with abbreviation **${abbrev}**.`);
     } else {
       team = await getUserTeam(leagueData, interaction.user.id);
       if (!team) {
-        return interaction.editReply(
+        return respond(
           '❌ No team specified and no linked coach found. ' +
             'Pass a team (e.g. `team: MSU`) or run `/iam coach:<your name>` first.'
         );
@@ -76,7 +70,7 @@ module.exports = {
     try {
       recruiting = await getTeamClass(leagueData, team);
     } catch (err) {
-      return interaction.editReply(`❌ Failed to load sheet data: ${err.message}`);
+      return respond(`❌ Failed to load sheet data: ${err.message}`);
     }
 
     const posRankMap = buildPosRankMap(recruiting.allRecruits);
@@ -105,41 +99,28 @@ module.exports = {
     const commitLines = teamRecruits.map((r) => {
       const posLabel  = r.posRank ? `${r.pos}#${r.posRank}` : r.pos;
       const rankLabel = r.rank ? `#${r.rank}` : '—';
-      return `**${rankLabel}.** ${r.name} — ${posLabel} (${r.ovr ?? '?'}/${r.pot ?? '?'})`;
+      return `**${rankLabel}**  ${r.name}  ·  ${posLabel} (${r.ovr ?? '?'}/${r.pot ?? '?'})`;
     });
-
-    let commitsField = '';
-    for (const line of commitLines) {
-      const next = commitsField ? `${commitsField}\n${line}` : line;
-      if (next.length > 1000) { commitsField += '\n*…and more*'; break; }
-      commitsField = next;
-    }
 
     const rankStr = formatClassRank(recruiting.rank, recruiting.tied);
     const scoreStr = recruiting.classScore?.toFixed(3) ?? '?';
 
     // Two-line summary — compact enough to fit mobile without mid-sentence wrap
     const summaryValue = [
-      `Commits: **${teamRecruits.length}**  •  Class Rank: **${rankStr}**  •  Class Score: **${scoreStr}**`,
+      `Commits: **${teamRecruits.length}**  •  Rank: **${rankStr}**  •  Score: **${scoreStr}**`,
       `5★ **${fiveStar}**  •  4★ **${fourStar}**  •  3★ **${threeStar}**`,
     ].join('\n');
 
-    const embed = new EmbedBuilder()
-      .setTitle(`🧢 ${getTeamName(team)} (${abbrev}) — ${recruitSheetName}`)
-      .setColor(getTeamColor(team, 0x8e44ad))
+    const embed = card('Recruiting class', { team, season: currentSeason })
+      .setTitle(`${getTeamName(team)} (${abbrev})`)
       .addFields(
-        { name: 'Class Summary', value: summaryValue,            inline: false },
-        { name: 'Commits',       value: commitsField || '—',     inline: false },
+        { name: 'Class summary', value: summaryValue },
+        ...listFields('Commits', commitLines, 'No commitments yet.'),
       )
-      .setFooter({ text: `Recruiting + ${RANKS_SHEET_NAME}` })
-      .setTimestamp();
+      .setFooter({ text: 'National rank  •  Position rank  •  Overall / Potential' });
 
-    if (recruiting.rank == null) {
-      embed.setDescription('Class rank and score are pending an updated 247 ranking.');
-    }
+    if (recruiting.rank == null) embed.setDescription('Waiting for updated 247 rankings.');
 
-    const logo = getTeamLogoUrl(team);
-    if (logo) embed.setThumbnail(logo);
-    return interaction.editReply({ embeds: [embed] });
+    return respond({ embeds: [embed], components: buttons('team', 'recruitingclass', team.abbrev, interaction.user.id) });
   },
 };

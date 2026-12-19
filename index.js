@@ -30,16 +30,16 @@ process.on("SIGINT", () => {
 const {
   Client,
   GatewayIntentBits,
-  Collection,
+  Events,
   Options,
   Partials,
+  MessageFlags,
 } = require('discord.js');
 const http = require('http');
-const fs   = require('fs');
-const path = require('path');
-const { isCommandEnabled } = require('./config/enabledCommands');
-
+const { loadCommands } = require('./utils/commands');
 require('dotenv').config();
+const { handleComponent } = require('./utils/navigation');
+const { getLatestLeagueData } = require('./utils/data');
 
 if (process.env.PORT) {
   const port = Number(process.env.PORT);
@@ -59,17 +59,10 @@ if (process.env.PORT) {
 
 // ── Create the Discord client ────────────────────────────────
 //
-// We only handle slash-command interactions (`interactionCreate`),
-// so we only need the Guilds intent. We also aggressively disable
-// caches we never read from to keep resident memory low on small
-// hosts like Railway.
+// Guild messages power RecruitHQ commit sync and /loadweek export discovery.
 const client = new Client({
-  intents: [
-  GatewayIntentBits.Guilds,
-  GatewayIntentBits.GuildMessages,
-  GatewayIntentBits.MessageContent,
-],
-partials: [Partials.Channel, Partials.Message],
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+  partials: [Partials.Channel, Partials.Message],
 
   // Keep only the bot itself in user/member caches; disable everything
   // else that discord.js otherwise grows unbounded.
@@ -109,32 +102,20 @@ partials: [Partials.Channel, Partials.Message],
 });
 
 // ── Load all slash commands from /commands folder ────────────
-client.commands = new Collection();
-const commandsPath = path.join(__dirname, 'commands');
-const commandFiles = fs.readdirSync(commandsPath).filter(f => f.endsWith('.js'));
-
-for (const file of commandFiles) {
-  const command = require(path.join(commandsPath, file));
-  if (command.data && command.execute) {
-    if (!isCommandEnabled(command.data.name)) {
-      console.log(`⏭️ Skipped disabled command: /${command.data.name}`);
-      continue;
-    }
-    client.commands.set(command.data.name, command);
-    console.log(`✅ Loaded command: /${command.data.name}`);
-  }
-}
+client.commands = loadCommands();
+console.log(`Loaded ${client.commands.size} slash commands.`);
 
 // ── Bot ready ────────────────────────────────────────────────
 let loginWatchdog = null;
 
-client.once('ready', () => {
+client.once(Events.ClientReady, () => {
   if (loginWatchdog) {
     clearTimeout(loginWatchdog);
     loginWatchdog = null;
   }
 
-  console.log(`BOT LOGGED IN AS ${client.user.tag}`);
+  // Read the weekly export off the gateway thread before the first lookup.
+  getLatestLeagueData().catch(error => console.error('League startup load failed:', error));
   console.log(`\n🏈 Bot is online as ${client.user.tag}`);
   console.log(`   Serving ${client.guilds.cache.size} server(s)\n`);
 
@@ -185,31 +166,42 @@ setInterval(() => {
 
 // ── Handle slash command interactions ───────────────────────
 client.on('interactionCreate', async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
-
-  const command = client.commands.get(interaction.commandName);
-  if (!command) return;
-
   try {
-    await command.execute(interaction);
+    if (interaction.isButton() || interaction.isStringSelectMenu()) {
+      await handleComponent(interaction, client.commands);
+    } else if (interaction.isChatInputCommand()) {
+      const command = client.commands.get(interaction.commandName);
+      if (command) await command.execute(interaction);
+    }
   } catch (error) {
-    console.error(`Error in /${interaction.commandName}:`, error);
-    const msg = { content: '⚠️ There was an error running that command.', ephemeral: true };
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(msg);
-    } else {
-      await interaction.reply(msg);
+    console.error('Interaction failed:', interaction.commandName || interaction.customId, error);
+    const content = 'Something went wrong loading this view. Please try again.';
+    const message = { content, flags: MessageFlags.Ephemeral };
+    try {
+      if (interaction.replied || (interaction.deferred && interaction.isMessageComponent())) {
+        await interaction.followUp(message);
+      } else if (interaction.deferred) {
+        await interaction.editReply({ content });
+      } else {
+        await interaction.reply(message);
+      }
+    } catch (replyError) {
+      console.warn('Could not deliver error message:', replyError.message);
     }
   }
 });
 
+function isCommitChannel(message) {
+  return process.env.RECRUITHQ_SITE_URL && process.env.RECRUITHQ_COMMIT_SECRET &&
+    process.env.DISCORD_COMMIT_CHANNEL_ID && message.channelId === process.env.DISCORD_COMMIT_CHANNEL_ID;
+}
+
 async function pushCommitMessageToRecruitHQ(message) {
-  if (!process.env.RECRUITHQ_SITE_URL || !process.env.RECRUITHQ_COMMIT_SECRET) return;
-  if (String(message.channelId) !== String(process.env.DISCORD_COMMIT_CHANNEL_ID)) return;
 
   try {
     const res = await fetch(`${process.env.RECRUITHQ_SITE_URL.replace(/\/+$/, '')}/api/commits/push`, {
       method: 'POST',
+      signal: AbortSignal.timeout(15_000),
       headers: {
         'content-type': 'application/json',
         'x-commit-sync-secret': process.env.RECRUITHQ_COMMIT_SECRET,
@@ -234,11 +226,14 @@ async function pushCommitMessageToRecruitHQ(message) {
 }
 
 client.on('messageCreate', async (message) => {
-  if (message.author?.bot) return;
+  if (!isCommitChannel(message) || message.author?.bot) return;
   await pushCommitMessageToRecruitHQ(message);
 });
 
 client.on('messageUpdate', async (_oldMessage, newMessage) => {
+  // With the message cache disabled, most edits are partials. Only the
+  // commit channel needs a REST fetch, and only while sync is configured.
+  if (!isCommitChannel(newMessage)) return;
   try {
     if (newMessage.partial) newMessage = await newMessage.fetch();
     if (newMessage.author?.bot) return;

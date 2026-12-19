@@ -1,33 +1,21 @@
-// ============================================================
-//  utils/sheetCache.js
-//
-//  Tiny in-memory TTL cache around fetchSheetCsv. Several commands
-//  hit the same sheet on every invocation (coach CSV is hit by
-//  /coachstats, /coachleaderboard, /openpositions, /teamhistory,
-//  /championships, /dynastytracker, …). This avoids re-downloading +
-//  re-parsing on each call without changing call sites — they just
-//  swap `fetchSheetCsv` for `fetchSheetCsvCached`.
-//
-//  TTL defaults to 5 minutes, configurable via SHEET_CACHE_TTL_MS env.
-//  Expose `invalidateSheetCache()` for /reloadcache or /loadweek hooks.
-// ============================================================
-
-const { fetchSheetCsv } = require('./sheets');
+// Share identical table requests for up to SHEET_CACHE_TTL_MS. A successful
+// /loadweek invalidates all variants, including any outstanding requests.
+const { fetchSheetCsv, parseCsv } = require('./sheets');
 
 const DEFAULT_TTL_MS = Number(process.env.SHEET_CACHE_TTL_MS) || 5 * 60 * 1000;
 
 // Map<cacheKey, { rows, expiresAt, inflight }>
 const _cache = new Map();
 
-function cacheKey(sheetId, tabIdentifier, byGid, { range, headers }) {
-  return `${sheetId}::${byGid ? 'gid' : 'tab'}::${tabIdentifier}::${JSON.stringify([range || '', headers ?? null])}`;
+function cacheKey(sheetId, tabIdentifier, byGid, { range, headers, exportCsv }) {
+  return `${sheetId}::${byGid ? 'gid' : 'tab'}::${tabIdentifier}::${JSON.stringify([range || '', headers ?? null, !!exportCsv])}`;
 }
 
 async function fetchSheetCsvCached(sheetId, tabIdentifier, byGid = false, options = {}) {
   // Keep existing callers that pass a numeric TTL working alongside query options.
-  const { ttlMs = DEFAULT_TTL_MS, force = false, range, headers } =
+  const { ttlMs = DEFAULT_TTL_MS, force = false, range, headers, exportCsv = false } =
     typeof options === 'number' ? { ttlMs: options } : (options || {});
-  const queryOptions = { range, headers };
+  const queryOptions = { range, headers, exportCsv };
   const key = cacheKey(sheetId, tabIdentifier, byGid, queryOptions);
   const now = Date.now();
   const hit = _cache.get(key);
@@ -40,25 +28,30 @@ async function fetchSheetCsvCached(sheetId, tabIdentifier, byGid = false, option
   // parallel for the same key.
   if (hit && hit.inflight) return hit.inflight;
 
-  const inflight = (async () => {
-    try {
-      const rows = await fetchSheetCsv(sheetId, tabIdentifier, byGid, queryOptions);
-      _cache.set(key, { rows, expiresAt: Date.now() + ttlMs, inflight: null });
-      return rows;
-    } catch (err) {
-      // Don't poison the cache; let the next caller retry.
-      _cache.delete(key);
-      throw err;
-    }
-  })();
-
-  _cache.set(key, {
-    rows: hit?.rows || null,
-    expiresAt: hit?.expiresAt || 0,
-    inflight,
+  const entry = { rows: hit?.rows, expiresAt: hit?.expiresAt || 0 };
+  const inflight = (exportCsv
+    ? fetchExportCsv(sheetId, tabIdentifier)
+    : fetchSheetCsv(sheetId, tabIdentifier, byGid, queryOptions)
+  ).then(rows => {
+    // An invalidated request can finish after /loadweek. Only update the
+    // object that started it, never repopulate the map with stale rows.
+    Object.assign(entry, { rows, expiresAt: Date.now() + ttlMs, inflight: null });
+    return rows;
+  }, error => {
+    if (_cache.get(key) === entry) _cache.delete(key);
+    throw error;
   });
-
+  entry.inflight = inflight;
+  _cache.set(key, entry);
   return inflight;
+}
+
+// The scholarship workbook needs raw export columns, not gviz's inferred headers.
+async function fetchExportCsv(sheetId, gid) {
+  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${encodeURIComponent(gid)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+  if (!response.ok) throw new Error(`Sheet export failed (${response.status})`);
+  return parseCsv(await response.text());
 }
 
 function invalidateSheetCache(sheetId = null, tabIdentifier = null, byGid = false) {

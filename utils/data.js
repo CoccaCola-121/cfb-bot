@@ -2,40 +2,13 @@
   //  utils/data.js
   // ============================================================
 
-  const fs = require('fs');
+  const { normalize } = require('./sheets');
+  const leagueStore = require('./leagueStore');
   const { getConferenceAbbrevFromName } = require('../config/conferences');
-  const path = require('path');
-  const zlib = require('zlib');
   const { REG_SEASON_WEEKS, getWeekLabel } = require('./weekLabels');
   const { buildConferenceH2H, rankConferenceTeams } = require('./conferenceTiebreakers');
 
   const fetchFn = globalThis.fetch.bind(globalThis);
-
-  // Prefer Railway mounted volume if available.
-  // Fallback to DATA_DIR, then local ./data for dev.
-  const DATA_DIR =
-    process.env.RAILWAY_VOLUME_MOUNT_PATH ||
-    process.env.DATA_DIR ||
-    path.join(__dirname, '..', 'data');
-
-  console.log('DATA_DIR =', DATA_DIR);
-  console.log('RAILWAY_VOLUME_MOUNT_PATH =', process.env.RAILWAY_VOLUME_MOUNT_PATH || '(not set)');
-  console.log('DATA_DIR exists =', fs.existsSync(DATA_DIR));
-
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-
-  const MAX_SAVED_FILES = 2;
-
-  // Only files matching this pattern are treated as league exports. This keeps
-  // other persisted state files (e.g. user_coaches.json) out of
-  // getLatestLeagueData and pruneOldLeagueFiles. Without this, updating any
-  // such state file would (a) make the bot try to read it as league data and
-  // (b) push the real league file out of the "2 newest" prune window.
-  const LEAGUE_FILE_RE = /^league_.*\.json(\.gz)?$/i;
-
-  function isLeagueFile(name) {
-    return LEAGUE_FILE_RE.test(name);
-  }
 
   // ── Custom logo overrides ────────────────────────────────────
 
@@ -238,143 +211,30 @@
     [...CONFERENCE_COLOR_OVERRIDES.entries()].map(([key, value]) => [normalizeLogoKey(key), value])
   );
 
-  // ── File helpers ─────────────────────────────────────────────
+  // The cache is tied to the lifetime of each immutable export, including
+  // when /loadweek replaces a file using the same label.
+  const teamIndexes = new WeakMap();
 
-  // In-memory cache for the parsed league JSON. We re-parse only when the
-  // latest file's path or mtime changes — saves a 39 MB gunzip + JSON.parse
-  // (~hundreds of ms) on every command invocation.
-  let _leagueCache = { path: null, mtime: 0, data: null };
-  const LEAGUE_CACHE_IDLE_MS =
-    Number(process.env.LEAGUE_CACHE_IDLE_MS) || 10 * 60 * 1000;
-  let _leagueCacheIdleTimer = null;
-
-  function scheduleLeagueCacheEviction() {
-    if (_leagueCacheIdleTimer) clearTimeout(_leagueCacheIdleTimer);
-    _leagueCacheIdleTimer = setTimeout(() => {
-      _leagueCache = { path: null, mtime: 0, data: null };
-      _leagueCacheIdleTimer = null;
-    }, LEAGUE_CACHE_IDLE_MS);
-    if (_leagueCacheIdleTimer.unref) _leagueCacheIdleTimer.unref();
-  }
-
-  function listLeagueFiles() {
-    return fs.readdirSync(DATA_DIR)
-      .filter(isLeagueFile)
-      .map((f) => {
-        const p = path.join(DATA_DIR, f);
-        const st = fs.statSync(p);
-        return { name: f, path: p, time: st.mtime.getTime(), size: st.size };
-      })
-      .sort((a, b) => b.time - a.time);
-  }
-
-  function getLatestLeagueData() {
-    const files = listLeagueFiles();
-    if (files.length === 0) return null;
-
-    const latest = files[0];
-    if (_leagueCache.data &&
-        _leagueCache.path === latest.path &&
-        _leagueCache.mtime === latest.time) {
-      scheduleLeagueCacheEviction();
-      return _leagueCache.data;
-    }
-
-    try {
-      let parsed;
-      if (latest.name.endsWith('.json.gz')) {
-        const buffer = fs.readFileSync(latest.path);
-        const jsonText = zlib.gunzipSync(buffer).toString('utf8');
-        parsed = JSON.parse(jsonText);
-      } else {
-        // Legacy .json support so old files still load
-        parsed = JSON.parse(fs.readFileSync(latest.path, 'utf8'));
-      }
-
-      // Build & attach a normalized team-name index once per load. Used by
-      // findTeamByName-style helpers in commands so they don't re-scan
-      // teams[] on every lookup. Stored as a non-enumerable so it doesn't
-      // bloat any future JSON.stringify of leagueData.
-      if (parsed && Array.isArray(parsed.teams)) {
-        const idx = new Map();
-        for (const t of parsed.teams) {
-          if (t.disabled) continue;
-          const aliases = [
-            getTeamName(t),
-            t.region,
-            t.name,
-            t.abbrev,
-          ].filter(Boolean);
-          for (const a of aliases) {
-            const k = String(a)
-              .toLowerCase()
-              .replace(/&/g, 'and')
-              .replace(/[^a-z0-9]/g, '');
-            if (k && !idx.has(k)) idx.set(k, t);
-          }
+  function teamIndex(league) {
+    if (!teamIndexes.has(league)) {
+      const byId = new Map();
+      const byName = new Map();
+      for (const team of league.teams || []) {
+        byId.set(team.tid, team);
+        if (team.disabled) continue;
+        for (const alias of [getTeamName(team), team.region, team.name, team.abbrev]) {
+          const key = normalize(alias);
+          if (key && !byName.has(key)) byName.set(key, team);
         }
-        Object.defineProperty(parsed, '__teamIndex', {
-          value: idx, enumerable: false, writable: false, configurable: true,
-        });
       }
-
-      _leagueCache = { path: latest.path, mtime: latest.time, data: parsed };
-      scheduleLeagueCacheEviction();
-      return parsed;
-    } catch {
-      return null;
+      teamIndexes.set(league, { byId, byName });
     }
+    return teamIndexes.get(league);
   }
 
-  // Look up a team by region/name/abbrev/full-name. Uses the cached
-  // normalized team index (built once per league load) for O(1) lookups.
-  function findTeamByName(leagueData, query) {
-    if (!leagueData || !leagueData.teams || !query) return null;
-    const k = String(query)
-      .toLowerCase()
-      .replace(/&/g, 'and')
-      .replace(/[^a-z0-9]/g, '');
-    if (!k) return null;
-    const idx = leagueData.__teamIndex;
-    if (idx) return idx.get(k) || null;
-    // Fallback: cache wasn't built (shouldn't happen), do a linear scan.
-    return leagueData.teams.find(
-      (t) => !t.disabled && (
-        [getTeamName(t), t.region, t.name, t.abbrev]
-          .filter(Boolean)
-          .some((a) => String(a).toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '') === k)
-      )
-    ) || null;
-  }
-
-  // Force-clear the in-memory cache (used by /loadweek and /reloadcache).
-  function invalidateLeagueCache() {
-    _leagueCache = { path: null, mtime: 0, data: null };
-    if (_leagueCacheIdleTimer) {
-      clearTimeout(_leagueCacheIdleTimer);
-      _leagueCacheIdleTimer = null;
-    }
-  }
-
-  function pruneOldLeagueFiles() {
-    const files = listLeagueFiles();
-    const toDelete = files.slice(MAX_SAVED_FILES);
-    for (const f of toDelete) {
-      try { fs.unlinkSync(f.path); } catch {}
-    }
-  }
-
-  function saveLeagueData(jsonString, label) {
-    const safeLabel = String(label || Date.now()).replace(/[^\w-]+/g, '_');
-    const filename = `league_${safeLabel}.json.gz`;
-    const filePath = path.join(DATA_DIR, filename);
-
-    const compressed = zlib.gzipSync(jsonString, { level: 9 });
-    fs.writeFileSync(filePath, compressed);
-
-    pruneOldLeagueFiles();
-    invalidateLeagueCache();
-    return filename;
+  function findTeamByName(league, query) {
+    if (!league?.teams || !query) return null;
+    return teamIndex(league).byName.get(normalize(query)) || null;
   }
 
   // ── Generic helpers ──────────────────────────────────────────
@@ -423,11 +283,7 @@
   }
 
   function getTeamMap(leagueData) {
-    const map = new Map();
-    for (const team of leagueData?.teams || []) {
-      map.set(team.tid, team);
-    }
-    return map;
+    return leagueData ? teamIndex(leagueData).byId : new Map();
   }
 
   function getTeamByTid(leagueData, tid) {
@@ -502,37 +358,19 @@
     return seasons[seasons.length - 1] || null;
   }
 
-  function getLatestTeamStats(team, currentSeason = null, playoffs = false) {
-    const stats = Array.isArray(team?.stats) ? team.stats : [];
-    if (stats.length === 0) return null;
-
-    let filtered = stats;
-
-    if (currentSeason !== null) {
-      filtered = filtered.filter((s) => s.season === currentSeason);
+  function latestStats(subject, currentSeason = null, playoffs = false) {
+    const stats = subject?.stats;
+    if (!Array.isArray(stats)) return null;
+    for (let i = stats.length - 1; i >= 0; i--) {
+      const row = stats[i];
+      if ((currentSeason === null || row.season === currentSeason) &&
+          Boolean(row.playoffs) === Boolean(playoffs)) return row;
     }
-
-    filtered = filtered.filter((s) => Boolean(s.playoffs) === Boolean(playoffs));
-
-    if (filtered.length === 0) return null;
-    return filtered[filtered.length - 1];
+    return null;
   }
 
-  function getLatestPlayerStats(player, currentSeason = null, playoffs = false) {
-    const stats = Array.isArray(player?.stats) ? player.stats : [];
-    if (stats.length === 0) return null;
-
-    let filtered = stats;
-
-    if (currentSeason !== null) {
-      filtered = filtered.filter((s) => s.season === currentSeason);
-    }
-
-    filtered = filtered.filter((s) => Boolean(s.playoffs) === Boolean(playoffs));
-
-    if (filtered.length === 0) return null;
-    return filtered[filtered.length - 1];
-  }
+  const getLatestTeamStats = latestStats;
+  const getLatestPlayerStats = latestStats;
 
   // ── Games helpers ────────────────────────────────────────────
 
@@ -875,63 +713,62 @@
     return prev[b.length];
   }
 
-  function getPlayerTypoScore(query, fullName, lastName) {
-    const q = normalizePlayerSearchText(query);
-    const full = normalizePlayerSearchText(fullName);
-    const last = normalizePlayerSearchText(lastName);
-    if (!q || !full) return 0;
+  const playerIndexes = new WeakMap();
 
-    const maxDistance = q.length <= 5 ? 1 : q.length <= 10 ? 2 : 3;
-    const fullDistance = levenshteinDistance(q, full);
-    const lastDistance = last ? levenshteinDistance(q, last) : Number.POSITIVE_INFINITY;
-    const bestDistance = Math.min(fullDistance, lastDistance);
-
-    if (bestDistance > maxDistance) return 0;
-    return 25 - (bestDistance * 5);
+  function playerIndex(league) {
+    if (!playerIndexes.has(league)) {
+      const exact = new Map();
+      const entries = [];
+      const rosters = new Map();
+      for (const player of league.players || []) {
+        if (player.tid == null || player.tid < -2) continue;
+        const fullName = `${player.firstName || ''} ${player.lastName || ''}`.trim();
+        const full = normalizePlayerSearchText(fullName);
+        const last = normalizePlayerSearchText(player.lastName);
+        const entry = { player, fullName, full, last };
+        entries.push(entry);
+        if (!exact.has(full)) exact.set(full, []);
+        exact.get(full).push(entry);
+        if (!rosters.has(player.tid)) rosters.set(player.tid, []);
+        rosters.get(player.tid).push(entry);
+      }
+      playerIndexes.set(league, { exact, entries, rosters });
+    }
+    return playerIndexes.get(league);
   }
 
-  function findPlayerByName(leagueData, query) {
+  function findPlayerByName(league, query, tid = null) {
     const q = normalizePlayerSearchText(query);
     if (!q) return null;
 
-    const currentSeason = getCurrentSeason(leagueData);
-
-    const candidates = (leagueData.players || [])
-      // Include players on real teams (tid >= 0), free agents (tid === -1),
-      // and draft prospects / upcoming recruits (tid === -2).
-      // Retired players (tid === -3) are intentionally excluded.
-      .filter((player) => player.tid !== undefined && player.tid >= -2)
-      .map((player) => {
-        const fullName = `${player.firstName || ''} ${player.lastName || ''}`.trim();
-        const hasCurrentStats = !!getLatestPlayerStats(player, currentSeason, false);
-
-        let nameScore = 0;
-        const fullLower = normalizePlayerSearchText(fullName);
-        const lastLower = normalizePlayerSearchText(player.lastName);
-
-        if (fullLower === q) nameScore += 100;
-        if (fullLower.startsWith(q)) nameScore += 40;
-        if (fullLower.includes(q)) nameScore += 20;
-        if (lastLower === q) nameScore += 15;
-        if (nameScore === 0) nameScore += getPlayerTypoScore(q, fullName, player.lastName);
-        if (nameScore === 0) return { player, score: 0, fullName };
-
-        let score = nameScore;
-        if (hasCurrentStats) score += 10;
-        if (player.tid >= 0) score += 5;
-        // Give draft prospects a small nudge over free agents so an exact-name
-        // match on a recruit wins the tiebreaker when both exist.
-        if (player.tid === -2) score += 3;
-
-        return { player, score, fullName };
-      })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return a.fullName.localeCompare(b.fullName);
-      });
-
-    return candidates[0]?.player || null;
+    const { exact, entries, rosters } = playerIndex(league);
+    const season = getCurrentSeason(league);
+    const candidates = tid != null ? rosters.get(tid) || [] : exact.get(q) || entries;
+    const limit = q.length <= 5 ? 1 : q.length <= 10 ? 2 : 3;
+    let best = null;
+    let high = 0;
+    for (const entry of candidates) {
+      const { player, full, last } = entry;
+      let score = full === q ? 160 : full.startsWith(q) ? 60 : full.includes(q) ? 20 : 0;
+      if (last === q) score += 15;
+      // A typo can score at most 20 plus 15 in roster bonuses. Skip it
+      // once a stronger match exists. Scoped searches require a name hit.
+      if (!score && tid == null && high <= 35 && full) {
+        const distance = name => name && Math.abs(q.length - name.length) <= limit
+          ? levenshteinDistance(q, name) : Infinity;
+        const edits = Math.min(distance(full), distance(last));
+        if (edits <= limit) score = 25 - edits * 5;
+      }
+      if (!score) continue;
+      if (getLatestPlayerStats(player, season)) score += 10;
+      if (player.tid >= 0) score += 5;
+      if (player.tid === -2) score += 3;
+      if (score > high || (score === high && entry.fullName.localeCompare(best.fullName) < 0)) {
+        high = score;
+        best = entry;
+      }
+    }
+    return best?.player || null;
   }
 
   // ── Team schedule helpers ────────────────────────────────────
@@ -1073,8 +910,7 @@
       })
       .filter(Boolean)
       .sort((a, b) => {
-        const defenseCats = new Set(['passing_defense', 'rushing_defense', 'total_defense', 'scoring_defense']);
-        if (defenseCats.has(category)) {
+        if (category.endsWith('_defense')) {
           if (a.value !== b.value) return a.value - b.value;
         } else {
           if (b.value !== a.value) return b.value - a.value;
@@ -1360,6 +1196,12 @@
       if (url.startsWith('/')) return `https://play.football-gm.com${url}`;
     }
 
+    // Older exports can omit the school logo. Keep the league's custom
+    // images as fallbacks without replacing a supplied logo.
+    for (const candidate of overrideCandidates) {
+      const fallback = NORMALIZED_TEAM_LOGO_OVERRIDES.get(normalizeLogoKey(candidate));
+      if (fallback) return fallback;
+    }
     return null;
   }
 
@@ -1447,13 +1289,8 @@
   }
 
   module.exports = {
-    DATA_DIR,
-    MAX_SAVED_FILES,
-    getLatestLeagueData,
-    invalidateLeagueCache,
-    listLeagueFiles,
+    ...leagueStore,
     findTeamByName,
-    saveLeagueData,
     safeNumber,
     formatPct,
     formatRecord,

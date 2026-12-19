@@ -1,12 +1,11 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   findPlayerByName,
   findTeamByName,
   getCurrentSeason,
   getLatestPosition,
   getTeamByTid,
-  getTeamColor,
-  getTeamLogoUrl,
   getLatestLeagueData,
 } = require('../utils/data');
 
@@ -120,43 +119,9 @@ function buildProgressionRows(player, currentSeason) {
   });
 }
 
-function scorePlayerNameMatch(player, query, currentSeason) {
-  const fullName = `${player.firstName || ''} ${player.lastName || ''}`.trim();
-  const q = String(query || '').toLowerCase().trim();
-  const fullLower = fullName.toLowerCase();
-
-  let score = 0;
-  if (fullLower === q) score += 100;
-  if (fullLower.startsWith(q)) score += 40;
-  if (fullLower.includes(q)) score += 20;
-  if ((player.lastName || '').toLowerCase() === q) score += 15;
-  if (player.stats?.some((stat) => Number(stat?.season) === Number(currentSeason))) score += 10;
-  if (player.tid >= 0) score += 5;
-  if (player.tid === -2) score += 3;
-
-  return { score, fullName };
-}
-
 function findPlayerByNameForTeam(leagueData, query, teamQuery) {
   const team = findTeamByName(leagueData, teamQuery);
-  if (!team) {
-    return { player: null, team: null, teamFound: false };
-  }
-
-  const currentSeason = getCurrentSeason(leagueData);
-  const candidates = (leagueData.players || [])
-    .filter((player) => player.tid === team.tid)
-    .map((player) => {
-      const { score, fullName } = scorePlayerNameMatch(player, query, currentSeason);
-      return { player, score, fullName };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.fullName.localeCompare(b.fullName);
-    });
-
-  return { player: candidates[0]?.player || null, team, teamFound: true };
+  return { teamFound: !!team, player: team ? findPlayerByName(leagueData, query, team.tid) : null };
 }
 
 module.exports = {
@@ -179,7 +144,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData) {
       return interaction.editReply('❌ No league data loaded.');
     }
@@ -216,15 +181,9 @@ module.exports = {
       movers ? `${season}: ${overall}\n${movers}` : `${season}: ${overall}`
     );
 
-    const embed = new EmbedBuilder()
-      .setTitle(`📈 ${fullName} Progression`)
-      .setColor(getTeamColor(team, 0x2b4b8c))
-      .setDescription(lines.join('\n\n').slice(0, 4000))
-      .setFooter({ text: 'Football GM export' })
-      .setTimestamp();
-
-    const logo = team ? getTeamLogoUrl(team) : null;
-    if (logo) embed.setThumbnail(logo);
+    const embed = card('Player progression', { team })
+      .setTitle(`${fullName}`)
+      .setDescription(lines.join('\n\n').slice(0, 4000));
 
     return interaction.editReply({ embeds: [embed] });
   },

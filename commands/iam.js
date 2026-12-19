@@ -9,7 +9,8 @@
 //  automatically via the Coach Google Sheet.
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getUserCoachName,
   setUserCoach,
@@ -17,7 +18,7 @@ const {
   loadCoachIndex,
   resolveCoachToTeam,
 } = require('../utils/userMap');
-const { getLatestLeagueData, getTeamName, getTeamLogoUrl, getTeamColor } = require('../utils/data');
+const { getLatestLeagueData, getTeamName } = require('../utils/data');
 const { normalize } = require('../utils/sheets');
 
 module.exports = {
@@ -65,7 +66,7 @@ module.exports = {
         );
       }
 
-      const leagueData = getLatestLeagueData();
+      const leagueData = await getLatestLeagueData();
       const team = leagueData
         ? await resolveCoachToTeam(leagueData, current)
         : null;
@@ -74,18 +75,12 @@ module.exports = {
         ? `Currently coaching: **${getTeamName(team)}**`
         : '_(No active team found for this coach in the latest league data.)_';
 
-      const embed = new EmbedBuilder()
-        .setTitle('🪪 Your Coach Link')
-        .setColor(getTeamColor(team, 0x2b4b8c))
+      const embed = card('Coach link', { team })
+        .setTitle('Your Coach Link')
         .setDescription(`Linked coach: **${current}**\n${teamLine}`)
         .setFooter({
           text: 'Use /iam coach:<name> to change, /iam clear:true to remove.',
         });
-
-      if (team) {
-        const logo = getTeamLogoUrl(team);
-        if (logo) embed.setThumbnail(logo);
-      }
 
       return interaction.editReply({ embeds: [embed] });
     }
@@ -110,7 +105,7 @@ module.exports = {
     const resolvedName = entry?.coach || coachInput;
     setUserCoach(userId, resolvedName);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     const team = leagueData
       ? await resolveCoachToTeam(leagueData, resolvedName)
       : null;
@@ -125,33 +120,20 @@ module.exports = {
     }
 
     const teamLine = team
-      ? `You are now defaulted to **${getTeamName(team)}**.`
+      ? `Your default team is **${getTeamName(team)}**.`
       : `_(No active Football GM team currently matches "${entry.team}". ` +
         `Defaults will resolve once league data and the sheet line up.)_`;
 
-    const embed = new EmbedBuilder()
-      .setTitle('✅ Coach Linked')
-      .setColor(getTeamColor(team, 0x27ae60))
+    const embed = card('Coach link', { team, color: palette.green })
+      .setTitle('Coach Linked')
       .setDescription(
         `Discord user <@${userId}> → **${resolvedName}**\n${teamLine}`
       )
       .addFields({
-        name: 'What this does',
-        value:
-          'Most commands (e.g. `/boxscore`, `/teamstats`, `/teamschedule`, ' +
-          '`/coachstats`, `/injuries`, `/recruitingclass`, `/rankingstats`) ' +
-          'will now default to your team if you call them without arguments. ' +
-          'You can still pass a team to override.',
+        name: 'Quick start',
+        value: 'Use `/teamstats` for your team, then switch to its schedule, recruiting class or injuries. Enter a team to look up another school.',
       })
-      .setFooter({
-        text:
-          'When you change teams, no need to update — the bot follows the Coach sheet.',
-      });
-
-    if (team) {
-      const logo = getTeamLogoUrl(team);
-      if (logo) embed.setThumbnail(logo);
-    }
+      .setFooter({ text: 'Your link follows coaching changes on the Coach sheet.' });
 
     return interaction.editReply({ embeds: [embed] });
   },

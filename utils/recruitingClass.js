@@ -9,7 +9,13 @@ const RANKS_SHEET_ID = process.env.NZCFL_RECRUITING_RANKS_SHEET_ID ||
 const RANKS_SHEET_NAME = process.env.NZCFL_RECRUITING_RANKS_SHEET_NAME || 'Recruiting Rankings';
 const RANKS_SHEET_GID = process.env.NZCFL_RECRUITING_RANKS_SHEET_GID;
 
+const recruitLists = new WeakMap();
 function parseRecruits(rows) {
+  if (!recruitLists.has(rows)) recruitLists.set(rows, readRecruitRows(rows));
+  return recruitLists.get(rows);
+}
+
+function readRecruitRows(rows) {
   const start = rows.slice(0, 10).findIndex(row => row.some(cell => normalize(cell) === 'name'));
   if (start < 0) return [];
   const headers = rows[start].map(normalize);
@@ -39,7 +45,17 @@ function parseRecruits(rows) {
 
 // The year in an Info tab's title can lag behind its players' draft years.
 // Compare names across draft classes, ignoring renamed and unmatched players.
+const draftMatches = new WeakMap();
 function matchesDraftYear(recruits, league, year) {
+  if (!draftMatches.has(recruits)) draftMatches.set(recruits, new WeakMap());
+  const cache = draftMatches.get(recruits);
+  if (!cache.has(league)) cache.set(league, countDraftMatches(recruits, league));
+  const matches = cache.get(league);
+  if (!matches.size) return null;
+  return matches.get(year) === Math.max(...matches.values());
+}
+
+function countDraftMatches(recruits, league) {
   const names = new Set(recruits.map(r => normalize(r.Name)));
   const matches = new Map();
   for (const p of league.players || []) {
@@ -47,8 +63,7 @@ function matchesDraftYear(recruits, league, year) {
     const draft = Number(p.draft.year);
     matches.set(draft, (matches.get(draft) || 0) + 1);
   }
-  if (!matches.size) return null;
-  return matches.get(year) === Math.max(...matches.values());
+  return matches;
 }
 
 async function loadRecruits(league, year = Number(league.gameAttributes.season)) {

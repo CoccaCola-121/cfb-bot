@@ -8,7 +8,7 @@
 //    • Multiple half-seasons across different years
 //
 //  The override is applied on top of the resume sheet by
-//  /coachstats and /coachleaderboard (career totals + per-year
+//  /coachstats (career totals + per-year
 //  history are recomputed from the override).
 //
 //  Usage:
@@ -19,7 +19,8 @@
 //    /recordupdate clear:true               – remove all overrides
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { getUserCoachName } = require('../utils/userMap');
 const { getLatestLeagueData, findTeamByName, getTeamName } = require('../utils/data');
 const {
@@ -44,16 +45,15 @@ function buildOverridesEmbed(coachName, overrides) {
       return `**${year}:** ${fmtRecord(rec.wins, rec.losses)}${team}`;
     });
 
-  return new EmbedBuilder()
-    .setTitle(`📝 Record Overrides — ${coachName}`)
-    .setColor(0x9b59b6)
+  return card('Coach records')
+    .setTitle(`Record Overrides — ${coachName}`)
     .setDescription(
       lines.length
         ? lines.join('\n')
         : '_No record overrides set._\n\nUse `/recordupdate year:<year> wins:<n> losses:<n> team:<team>` to add one.'
     )
     .setFooter({
-      text: 'Overrides hard-overwrite the matching year in /coachstats and /coachleaderboard.',
+      text: 'Changes apply to the matching season in /coachstats.',
     });
 }
 
@@ -159,7 +159,7 @@ module.exports = {
     // half-season hasn't started yet).
     let overrideTeam = null;
     if (teamArg) {
-      const leagueData = getLatestLeagueData();
+      const leagueData = await getLatestLeagueData();
       const matchedTeam = findTeamByName(leagueData, teamArg);
       if (!matchedTeam) {
         return interaction.editReply(`❌ Could not find a team matching **${teamArg}**.`);
@@ -182,14 +182,11 @@ module.exports = {
     }
 
     const recStr = fmtRecord(wins, losses);
-    const embed = new EmbedBuilder()
-      .setTitle(`✅ Record override saved — ${coachName}`)
-      .setColor(0x2ecc71)
+    const embed = card('Coach records', { color: palette.green })
+      .setTitle(`Record override saved — ${coachName}`)
       .setDescription(
         `**${year}:** ${recStr}${overrideTeam ? ` — **${overrideTeam}**` : ''}\n\n` +
-          'This will hard-overwrite your stats for that year in `/coachstats` ' +
-          'and adjust your career totals in `/coachleaderboard`. ' +
-          'Run `/recordupdate` (no args) any time to see all your overrides, ' +
+          'See your adjusted record in `/coachstats`. Run `/recordupdate` to review your changes, ' +
           `or \`/recordupdate year:${year} clear:true\` to remove this one.`
       );
 

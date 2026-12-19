@@ -23,10 +23,8 @@ const COACH_SHEET_ID =
   '1OwHRRfBWsZa_gk5YWXWNbb0ij1qHA8wrtbPr9nwHSdY';
 const COACH_SHEET_TAB = process.env.NZCFL_COACH_SHEET_TAB || 'Coach';
 
-// In-memory cache of the parsed coach sheet so we don't re-fetch on every
-// /boxscore. TTL is short (5 min) so league updates propagate quickly.
-const COACH_CACHE_TTL_MS = 5 * 60 * 1000;
-let coachCache = { fetchedAt: 0, byCoach: null };
+// Use the shared sheet TTL and invalidation for the parsed index as well.
+const byRows = new WeakMap();
 
 // ── Storage ──────────────────────────────────────────────────
 
@@ -96,29 +94,21 @@ function findCoachHeaderRow(rows) {
 }
 
 async function loadCoachIndex({ force = false } = {}) {
-  const now = Date.now();
-  if (
-    !force &&
-    coachCache.byCoach &&
-    now - coachCache.fetchedAt < COACH_CACHE_TTL_MS
-  ) {
-    return coachCache.byCoach;
-  }
-
   let rows;
   try {
-    rows = await fetchSheetCsv(COACH_SHEET_ID, COACH_SHEET_TAB);
+    rows = await fetchSheetCsv(COACH_SHEET_ID, COACH_SHEET_TAB, false, { force });
   } catch (err) {
     if (process.env.DEBUG_USERMAP) {
       console.warn('[userMap] coach sheet fetch failed:', err.message);
     }
-    return coachCache.byCoach || new Map();
+    return new Map();
   }
 
   if (!Array.isArray(rows) || rows.length < 2) {
-    return coachCache.byCoach || new Map();
+    return new Map();
   }
 
+  if (byRows.has(rows)) return byRows.get(rows);
   const hi = findCoachHeaderRow(rows);
   const headerIdx = hi >= 0 ? hi : 0;
   const headers = (rows[headerIdx] || []).map((c) =>
@@ -142,7 +132,7 @@ async function loadCoachIndex({ force = false } = {}) {
     byCoach.set(normalize(coach), { coach, team });
   }
 
-  coachCache = { fetchedAt: now, byCoach };
+  byRows.set(rows, byCoach);
   return byCoach;
 }
 

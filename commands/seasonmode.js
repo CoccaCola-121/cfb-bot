@@ -5,7 +5,8 @@
 //  data sources. See utils/seasonMode.js for resolution rules.
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getSeasonMode,
   getRawMode,
@@ -71,20 +72,20 @@ module.exports = {
     if (sub === 'set') {
       if (!(await requireBotAdmin(interaction, 'change season mode'))) return;
 
+      await interaction.deferReply();
       const requested = interaction.options.getString('mode');
 
       try {
         const writtenAt = setSeasonMode(requested, interaction.user.tag);
-        const leagueData = getLatestLeagueData();
+        const leagueData = await getLatestLeagueData();
         const status = getModeStatus(leagueData);
 
         const envOverride = status.envValue
           ? `\n⚠️ Env var \`NZCFL_SEASON_MODE=${status.envValue}\` is set and overrides the saved mode. Unset the env var or change it to take effect from the saved mode.`
           : '';
 
-        const embed = new EmbedBuilder()
-          .setTitle('🛠️ Season mode updated')
-          .setColor(0x2ecc71)
+        const embed = card('Administration', { color: palette.green })
+          .setTitle('Season mode updated')
           .addFields(
             { name: 'Saved mode', value: `**${requested}**`, inline: true },
             { name: 'Resolved mode', value: `**${status.resolved}**`, inline: true },
@@ -103,21 +104,20 @@ module.exports = {
               value: writtenAt.setBy || '—',
               inline: true,
             }
-          )
-          .setTimestamp();
+          );
 
-        return interaction.reply({ embeds: [embed] });
+        return interaction.editReply({ embeds: [embed] });
       } catch (err) {
-        return interaction.reply({
+        return interaction.editReply({
           content: `❌ ${err.message}`,
-          ephemeral: true,
         });
       }
     }
 
     if (sub === 'status') {
+      await interaction.deferReply();
       // Status is read-only — anyone can see it; no admin gate.
-      const leagueData = getLatestLeagueData();
+      const leagueData = await getLatestLeagueData();
       const status = getModeStatus(leagueData);
 
       const phaseLine =
@@ -140,9 +140,8 @@ module.exports = {
         sourceLines.push('• Default: **live**');
       }
 
-      const embed = new EmbedBuilder()
-        .setTitle('📊 Season mode status')
-        .setColor(0x3498db)
+      const embed = card('Administration')
+        .setTitle('Season mode status')
         .addFields(
           { name: 'Resolved mode', value: `**${status.resolved}**`, inline: true },
           { name: 'Configured (raw)', value: `**${status.raw}**`, inline: true },
@@ -154,10 +153,9 @@ module.exports = {
             inline: false,
           }
         )
-        .setFooter({ text: status.statePath })
-        .setTimestamp();
+        .setFooter({ text: status.statePath });
 
-      return interaction.reply({ embeds: [embed] });
+      return interaction.editReply({ embeds: [embed] });
     }
 
     return interaction.reply({ content: '❌ Unknown subcommand.', ephemeral: true });

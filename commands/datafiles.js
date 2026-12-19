@@ -1,4 +1,5 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   DATA_DIR,
   MAX_SAVED_FILES,
@@ -50,7 +51,7 @@ module.exports = {
         })
       : ['*(no league files on disk — run `/loadweek`)*'];
 
-    const league = getLatestLeagueData();
+    const league = await getLatestLeagueData();
     let snapshotLine = '*(no data loaded)*';
 
     if (league) {
@@ -70,9 +71,8 @@ module.exports = {
         })
       : ['*(sheet cache empty)*'];
 
-    const embed = new EmbedBuilder()
-      .setTitle('📂 Data Files & Cache')
-      .setColor(0x4b6584)
+    const embed = card('Administration')
+      .setTitle('League files and cache')
       .addFields(
         {
           name: 'Storage',
@@ -95,8 +95,7 @@ module.exports = {
           inline: false,
         }
       )
-      .setFooter({ text: 'Files marked ⭐ are the active snapshot' })
-      .setTimestamp();
+      .setFooter({ text: 'Files marked ⭐ are the active snapshot' });
 
     return interaction.editReply({ embeds: [embed] });
   },

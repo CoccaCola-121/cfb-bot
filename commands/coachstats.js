@@ -4,8 +4,9 @@
 //  Resume: career W/L, per-year records, recent history
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getLatestLeagueData, getCurrentSeason, getTeamLogoUrl, getTeamColor, getTeamName } = require('../utils/data');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { getLatestLeagueData, getCurrentSeason, getTeamName } = require('../utils/data');
 const { normalize, findMatchingTeam, canonicalTeamAlias } = require('../utils/sheets');
 const { fetchSheetCsv } = require('../utils/sheets');
 const { fetchSheetCsvCached } = require('../utils/sheetCache');
@@ -48,11 +49,8 @@ function coachNamesLikelyMatch(a, b) {
   if (an === bn) return true;
   if (an.length >= 3 && bn.length >= 3 && (an.includes(bn) || bn.includes(an))) return true;
 
-  const longEnough = Math.max(an.length, bn.length) >= 8;
-  const distance = levenshtein(an, bn);
-  if (longEnough && distance <= 2) return true;
-
-  return false;
+  return Math.max(an.length, bn.length) >= 8 && Math.abs(an.length - bn.length) <= 2 &&
+    levenshtein(an, bn) <= 2;
 }
 
 function findResumeForCoach(resumeMap, coachName) {
@@ -307,19 +305,31 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    let csvRows, resumeRows;
+    const nameArg = interaction.options.getString('name');
+    let queryRaw = nameArg;
+    if (!queryRaw) {
+      queryRaw = getUserCoachName(interaction.user.id);
+      if (!queryRaw) {
+        return interaction.editReply(
+          '❌ No coach specified and no linked coach found. ' +
+            'Pass a name (e.g. `name: Bob Smith`) or run `/iam coach:<your name>` first.'
+        );
+      }
+    }
+    const query = normalize(queryRaw);
+
+    let csvRows, resumeRows, leagueData;
     try {
-      [csvRows, resumeRows] = await Promise.all([
+      [csvRows, resumeRows, leagueData] = await Promise.all([
         fetchSheetCsvCached(COACH_SHEET_ID, COACH_SHEET_TAB),
         fetchSheetCsv(RESUME_SHEET_ID, RESUME_GID, true),
+        getLatestLeagueData(),
       ]);
     } catch (err) {
       return interaction.editReply(`❌ Could not load data: ${err.message}`);
     }
 
-    const resumeMap  = parseResumeSheet(resumeRows);
     const csvCoaches = parseCoachCsv(csvRows);
-    const leagueData = getLatestLeagueData();
     const currentSeason = getCoachstatsCurrentSeason(leagueData);
     const useLiveRecords = isLive(leagueData);
 
@@ -371,7 +381,7 @@ module.exports = {
       };
     }
 
-    // Attach resume data to each CSV coach.
+    // Only resolve the resumes and read overrides for coaches we display.
     // Order matters: first patch the live current-season W/L on top of the
     // resume sheet, then apply this coach's manual /recordupdate overrides
     // so they hard-overwrite the affected year (and re-derive career totals).
@@ -381,7 +391,7 @@ module.exports = {
     // auto-grows when a new finalized year lands in the sheet, instead of
     // depending on someone manually bumping the Coach tab's Years column.
     // Falls back to the CSV value if the resume sheet has no history.
-    const coaches = csvCoaches.map(c => {
+    function withResume(c) {
       const rawResume = findResumeForCoach(resumeMap, c.coach) || null;
       const baseResume = rawResume || (useLiveRecords ? null : {
         record: '0-0',
@@ -395,23 +405,10 @@ module.exports = {
       const derivedYears = finalResume?.history?.length || 0;
       const years = derivedYears > 0 ? derivedYears : c.years;
       return { ...c, years, resume: finalResume };
-    });
-
-    const ranked = computeRanks(coaches);
-    if (!ranked.length) return interaction.editReply('❌ No coach data found.');
-
-    const nameArg = interaction.options.getString('name');
-    let queryRaw = nameArg;
-    if (!queryRaw) {
-      queryRaw = getUserCoachName(interaction.user.id);
-      if (!queryRaw) {
-        return interaction.editReply(
-          '❌ No coach specified and no linked coach found. ' +
-            'Pass a name (e.g. `name: Bob Smith`) or run `/iam coach:<your name>` first.'
-        );
-      }
     }
-    const query = normalize(queryRaw);
+
+    const ranked = computeRanks(csvCoaches);
+    if (!ranked.length) return interaction.editReply('❌ No coach data found.');
 
     function matches(c) {
       const cn = normalize(c.coach);
@@ -432,9 +429,10 @@ module.exports = {
       return interaction.editReply(`Found ${found.length} matches — be more specific:\n${list}`);
     }
 
-    const embeds = found.slice(0, 3).map(c => {
+    const resumeMap = parseResumeSheet(resumeRows);
+    const embeds = found.slice(0, 3).map(coach => {
+      const c = withResume(coach);
       const leagueTeam = findTeamByName(leagueData, c.team);
-      const logo       = leagueTeam ? getTeamLogoUrl(leagueTeam) : null;
       const natYears    = getNatTitleYears(c.coach);
       const natSet      = new Set(natYears);
 
@@ -479,19 +477,19 @@ module.exports = {
         {
           name: 'Accolades',
           value: [
-            `Nat. Titles:  ${natDisplay}`,
-            `Conf. Titles: **${c.confTitles}**`,
-            `Playoff App.: **${c.playoffs}**`,
-            `Bowl Wins:    **${c.bowlWins}**`,
+            `National titles  ${natDisplay}`,
+            `Conference titles  **${c.confTitles}**`,
+            `Playoff trips  **${c.playoffs}**`,
+            `Bowl wins  **${c.bowlWins}**`,
           ].join('\n'),
           inline: true,
         },
         {
           name: 'Contract',
           value: [
-  `Yrs Remaining: **${c.contractYrs}**`,
-  ...(conductParts.length ? [conductParts.join(' • ')] : []),
-].join('\n'),
+            `Years remaining  **${c.contractYrs}**`,
+            ...conductParts,
+          ].join('\n'),
           inline: false,
         },
       ];
@@ -507,30 +505,26 @@ module.exports = {
           teamHistValue = next;
         }
         fields.push({
-          name: 'Team History',
+          name: 'Team history',
           value: teamHistValue,
           inline: false,
         });
       }
 
-      // Recent seasons (last 6, excluding current)
+      // Recent seasons, including the current year when available
       if (recentLines.length) {
         fields.push({
-          name: 'Recent Seasons',
+          name: 'Recent seasons',
           value: recentLines.join('\n'),
           inline: false,
         });
       }
 
-      const embed = new EmbedBuilder()
-        .setTitle(`🧢 ${c.coach}`)
-        .setColor(getTeamColor(leagueTeam, 0x2b4b8c))
+      const embed = card('Coach profile', { team: leagueTeam, season: currentSeason })
+        .setTitle(`${c.coach}`)
         .setDescription(`**${c.team}**  •  ${c.years} season${c.years !== 1 ? 's' : ''} coached`)
-        .addFields(fields)
-        .setFooter({ text: 'NZCFL Info + NZCFL Coach Resume 2.0 + Football GM export' })
-        .setTimestamp();
+        .addFields(fields);
 
-      if (logo) embed.setThumbnail(logo);
       return embed;
     });
 

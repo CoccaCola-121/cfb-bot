@@ -2,8 +2,10 @@
 //  commands/teamschedule.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getLatestLeagueData, getTeamSchedule, getCurrentSeason, getTeamName, getTeamColor } = require('../utils/data');
+const { buttons, beginView } = require('../utils/navigation');
+const { card, listFields } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { getLatestLeagueData, getTeamSchedule, getCurrentSeason, getTeamName } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
 const { getWeekLabel } = require('../utils/weekLabels');
 const { findMatchingTeam } = require('../utils/sheets');
@@ -58,16 +60,16 @@ function findWeekPairs(rows, yearCol) {
   return pairs.sort((a, b) => a.week - b.week);
 }
 
-function findOocMatchup(rows, team, pair) {
+function findOocMatchup(rows, team, pair, leagueData) {
   for (let r = pair.dataStartRow; r < rows.length; r++) {
     const away = String(rows[r][pair.awayCol] || '').trim();
     const home = String(rows[r][pair.homeCol] || '').trim();
     if (!away && !home) continue;
 
-    if (sameTeam(away, getTeamName(team), getLatestLeagueData())) {
+    if (sameTeam(away, getTeamName(team), leagueData)) {
       return home ? `@ ${home}` : null;
     }
-    if (sameTeam(home, getTeamName(team), getLatestLeagueData())) {
+    if (sameTeam(home, getTeamName(team), leagueData)) {
       return away ? `vs ${away}` : null;
     }
   }
@@ -87,7 +89,7 @@ function resolveTeam(leagueData, teamArg) {
 }
 
 async function getHistoricalTeamSchedule(leagueData, team, year) {
-  const allGames = await loadAllGames();
+  const allGames = await loadAllGames({ league: leagueData });
   const teamName = getTeamName(team);
 
   let games = allGames
@@ -128,7 +130,7 @@ async function getHistoricalTeamSchedule(leagueData, team, year) {
   };
 }
 
-async function getFutureTeamSchedule(team, year) {
+async function getFutureTeamSchedule(team, year, leagueData) {
   const rows = await fetchSheetCsv(INFO_SHEET_ID, 'OOC');
   const yearCol = findYearColumn(rows, year);
   if (yearCol === -1) {
@@ -141,7 +143,7 @@ async function getFutureTeamSchedule(team, year) {
 
   for (let week = 1; week <= 12; week++) {
     const pair = pairByWeek.get(week);
-    const matchup = pair ? findOocMatchup(rows, team, pair) : null;
+    const matchup = pair ? findOocMatchup(rows, team, pair, leagueData) : null;
     games.push({
       week,
       weekLabel: getWeekLabel(week),
@@ -174,16 +176,16 @@ module.exports = {
         .setRequired(false)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData) {
-      return interaction.editReply('❌ No league data loaded.');
+      return respond('❌ No league data loaded.');
     }
 
-    const teamArg = interaction.options.getString('team');
-    const yearArg = interaction.options.getInteger('year');
+    const teamArg = navigation?.key ?? interaction.options.getString('team');
+    const yearArg = navigation ? null : interaction.options.getInteger('year');
     let abbrev = null;
     let team = null;
 
@@ -193,7 +195,7 @@ module.exports = {
     } else {
       const userTeam = await getUserTeam(leagueData, interaction.user.id);
       if (!userTeam) {
-        return interaction.editReply(
+        return respond(
           '❌ No team specified and no linked coach found. ' +
             'Pass a team (e.g. `team: MSU`) or run `/iam coach:<your name>` first.'
         );
@@ -203,7 +205,7 @@ module.exports = {
     }
 
     if (!team) {
-      return interaction.editReply(`❌ No active team found with abbreviation **${abbrev}**.`);
+      return respond(`❌ No active team found with abbreviation **${abbrev}**.`);
     }
 
     const currentSeason = Number(getCurrentSeason(leagueData));
@@ -212,7 +214,7 @@ module.exports = {
 
     let result;
     if (targetYear > currentSeason) {
-      result = await getFutureTeamSchedule(team, targetYear);
+      result = await getFutureTeamSchedule(team, targetYear, leagueData);
     } else if (isCurrentSeason) {
       // Prefer the export for the current season regardless of season mode.
       // Upcoming games live in leagueData.schedule, while completed games live
@@ -230,48 +232,32 @@ module.exports = {
       const historicalNote = targetYear < H2H_TRACKED_SINCE_SEASON
         ? ` H2H schedule history starts in **${H2H_TRACKED_SINCE_SEASON}**.`
         : '';
-      return interaction.editReply(`No games found for **${result.team.abbrev}** in **${targetYear}**.${historicalNote}`);
+      return respond(`No games found for **${result.team.abbrev}** in **${targetYear}**.${historicalNote}`);
     }
 
-    const lines = result.games.map((g) => {
-      if (g.isFuture) {
-        const weekLabel = g.weekLabel || getWeekLabel(g.week);
-        return g.matchup
-          ? `**${weekLabel}** — ${g.matchup}`
-          : `**${weekLabel}** — *TBD*`;
-      }
-      const weekLabel = g.weekLabel || getWeekLabel(g.week);
-      if (isPlaceholderScore(g.teamScore, g.oppScore)) {
-        const resultWord = g.result === 'W' ? 'Won' : g.result === 'L' ? 'Lost' : 'Tied';
-        return `**${weekLabel}** — ${resultWord} vs **${g.opponentAbbrev}**`;
-      }
-      return `**${weekLabel}** — ${g.result} vs **${g.opponentAbbrev}** (${g.teamScore}-${g.oppScore})`;
+    const played = result.games.filter(game => !game.isFuture);
+    const remaining = result.games.filter(game => game.isFuture);
+    const count = outcome => played.filter(game => game.result === outcome).length;
+    const record = [count('W'), count('L'), ...(count('T') ? [count('T')] : [])].join('-');
+    const week = game => game.weekLabel || getWeekLabel(game.week);
+    const finals = played.map(game => {
+      const score = isPlaceholderScore(game.teamScore, game.oppScore)
+        ? '' : `  ${game.teamScore}–${game.oppScore}`;
+      return `\`${game.result}\`  **${game.opponentAbbrev}**${score}  ·  ${week(game)}`;
     });
-
-    const chunkSize = 20;
-    const chunks = [];
-    for (let i = 0; i < lines.length; i += chunkSize) {
-      chunks.push(lines.slice(i, i + chunkSize));
+    const upcoming = remaining.map(game => `**${week(game)}**  ${game.matchup || '*TBD*'}`);
+    const embed = card('Schedule', { season: targetYear, team })
+      .setTitle(`${getTeamName(team)}${played.length ? `  ·  ${record}` : ''}`);
+    if (finals.length) embed.addFields(...listFields('Results', finals));
+    if (upcoming.length) embed.addFields(...listFields('Upcoming', upcoming));
+    if (targetYear > currentSeason) embed.setFooter({ text: 'Nonconference schedule  •  Open weeks may change' });
+    else if (isCurrentSeason && remaining[0]?.matchup) {
+      embed.setDescription(`Next up  ·  **${week(remaining[0])}**  ${remaining[0].matchup}`);
     }
 
-    const embeds = chunks.map((chunk, idx) =>
-      new EmbedBuilder()
-        .setTitle(
-          idx === 0
-            ? `📅 ${result.team.region} ${result.team.name} (${result.team.abbrev}) Schedule`
-            : `${result.team.abbrev} Schedule — continued`
-        )
-        .setColor(getTeamColor(result.team, 0x5865f2))
-        .setDescription(chunk.join('\n'))
-        .setFooter({
-          text: targetYear > currentSeason
-            ? 'NZCFL Info'
-            : isCurrentSeason
-            ? 'Football GM export'
-            : 'NZCFL Tracker 2.0 + Football GM export + H2H overrides'
-        })
-    );
-
-    return interaction.editReply({ embeds: embeds.slice(0, 10) });
+    return respond({
+      embeds: [embed],
+      components: isCurrentSeason ? buttons('team', 'teamschedule', team.abbrev, interaction.user.id) : [],
+    });
   },
 };

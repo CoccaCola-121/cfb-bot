@@ -2,7 +2,8 @@
 //  commands/playerpage.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getTeamMap,
@@ -14,8 +15,6 @@ const {
   getCurrentSeason,
   getTeamName,
   safeNumber,
-  getTeamLogoUrl,
-  getTeamColor,
 } = require('../utils/data');
 const {
   matchesTeam,
@@ -349,71 +348,12 @@ function getHomeState(player) {
   return '?';
 }
 
-function scorePlayerNameMatch(player, query, currentSeason) {
-  const fullName = `${player.firstName || ''} ${player.lastName || ''}`.trim();
-  const hasCurrentStats = !!getLatestPlayerStats(player, currentSeason, false);
-
-  let score = 0;
-  const fullLower = fullName.toLowerCase();
-  const q = String(query || '').toLowerCase().trim();
-
-  if (fullLower === q) score += 100;
-  if (fullLower.startsWith(q)) score += 40;
-  if (fullLower.includes(q)) score += 20;
-  if ((player.lastName || '').toLowerCase() === q) score += 15;
-  if (hasCurrentStats) score += 10;
-  if (player.tid >= 0) score += 5;
-  if (player.tid === -2) score += 3;
-
-  return { score, fullName };
-}
-
-function isDraftProspectTeamQuery(teamQuery) {
-  const normalized = String(teamQuery || '').trim().toLowerCase();
-  return normalized === 'dp' || normalized === 'draft prospect' || normalized === 'draft prospects';
-}
-
 function findPlayerByNameForTeam(leagueData, query, teamQuery) {
-  if (isDraftProspectTeamQuery(teamQuery)) {
-    const currentSeason = getCurrentSeason(leagueData);
-    const candidates = (leagueData.players || [])
-      .filter((player) => player.tid === -2)
-      .map((player) => {
-        const { score, fullName } = scorePlayerNameMatch(player, query, currentSeason);
-        return { player, score, fullName };
-      })
-      .filter((entry) => entry.score > 0)
-      .sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return a.fullName.localeCompare(b.fullName);
-      });
-
-    return {
-      player: candidates[0]?.player || null,
-      team: null,
-      teamFound: true,
-    };
+  if (['dp', 'draft prospect', 'draft prospects'].includes(teamQuery.trim().toLowerCase())) {
+    return { teamFound: true, player: findPlayerByName(leagueData, query, -2) };
   }
-
   const team = findTeamByName(leagueData, teamQuery);
-  if (!team) {
-    return { player: null, team: null, teamFound: false };
-  }
-
-  const currentSeason = getCurrentSeason(leagueData);
-  const candidates = (leagueData.players || [])
-    .filter((player) => player.tid === team.tid)
-    .map((player) => {
-      const { score, fullName } = scorePlayerNameMatch(player, query, currentSeason);
-      return { player, score, fullName };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.fullName.localeCompare(b.fullName);
-    });
-
-  return { player: candidates[0]?.player || null, team, teamFound: true };
+  return { teamFound: !!team, player: team ? findPlayerByName(leagueData, query, team.tid) : null };
 }
 
 module.exports = {
@@ -436,7 +376,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData) {
       return interaction.editReply('❌ No league data loaded.');
     }
@@ -514,81 +454,23 @@ module.exports = {
     // are committed to a real league team — that team's logo, so committed
     // recruits get the same treatment as rostered players.
     const logoTeam = team || commitTeam;
-    const logoUrl = logoTeam ? getTeamLogoUrl(logoTeam) : null;
 
-    // DP players get a stripped-down profile: just commit status, position,
-    // home state, previous teams (if any). No Jersey / Age / Grade / stats.
-    let profileLines;
-    if (isDraftProspect) {
-      const committedValue = commitDisplay
-        ? `**${commitDisplay}**`
-        : '*N/A*';
-
-      profileLines = [
-        `Committed: ${committedValue}`,
-        `Position: **${pos}**`,
-        `Home State: **${homeState}**`,
-      ];
-    } else {
-      const age = getCurrentAge(player, currentSeason);
-      const grade = getGradeLabel(player, currentSeason);
-
-      profileLines = [
-        `Team: **${teamDisplay}**`,
-        `Position: **${pos}**`,
-        `Age: **${age}**`,
-        `Grade: **${grade}**`,
-        `Home State: **${homeState}**`,
-      ];
-    }
-
-    if (previousTeams.length) {
-      profileLines.push(`Previous Team(s): **${previousTeams.join(', ')}**`);
-    }
-
-    const fields = [
-      {
-        name: 'Profile',
-        value: profileLines.join('\n'),
-        inline: false,
-      },
-      {
-        name: 'Overall',
-        value: ratingBlock.overall,
-        inline: false,
-      },
-      {
-        name: 'Physical',
-        value: ratingBlock.physical,
-        inline: false,
-      },
-      {
-        name: 'Relevant Ratings',
-        value: ratingBlock.skills,
-        inline: false,
-      },
-    ];
-
-    // Only show stats for real players — a DP hasn't taken a college snap yet.
+    const context = isDraftProspect
+      ? [commitDisplay ? `Committed to **${commitDisplay}**` : 'No commitment on file', homeState]
+      : [`**${teamDisplay}**`, getGradeLabel(player, currentSeason), `Age ${getCurrentAge(player, currentSeason)}`, homeState];
+    const profile = [context.join('  ·  ')];
+    if (previousTeams.length) profile.push(`Previously at ${previousTeams.join(', ')}`);
+    const embed = card(isDraftProspect ? 'Draft prospect' : 'Player profile', { season: currentSeason, team: logoTeam })
+      .setTitle(`${player.firstName || ''} ${player.lastName || ''}  ·  ${pos}`.trim())
+      .setDescription(profile.join('\n'))
+      .addFields(
+        { name: 'Overall', value: ratingBlock.overall },
+        { name: 'Physical', value: ratingBlock.physical },
+        { name: 'Position ratings', value: ratingBlock.skills },
+      );
     if (!isDraftProspect) {
       const stats = getLatestPlayerStats(player, currentSeason, false);
-      const statLines = buildRelevantStatLines(player, stats);
-      fields.push({
-        name: 'Stats',
-        value: statLines.join('\n'),
-        inline: false,
-      });
-    }
-
-    const embed = new EmbedBuilder()
-      .setTitle(`🧾 ${`${player.firstName || ''} ${player.lastName || ''}`.trim()}`)
-      .setColor(getTeamColor(logoTeam, 0x95a5a6))
-      .addFields(...fields)
-      .setFooter({ text: 'Football GM export + NZCFL Info' })
-      .setTimestamp();
-
-    if (logoUrl) {
-      embed.setThumbnail(logoUrl);
+      embed.addFields({ name: 'Season stats', value: buildRelevantStatLines(player, stats).join('\n') });
     }
 
     return interaction.editReply({ embeds: [embed] });

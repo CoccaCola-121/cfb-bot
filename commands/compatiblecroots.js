@@ -1,5 +1,6 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getLatestLeagueData, getTeamName, getTeamLogoUrl, getTeamColor } = require('../utils/data');
+const { card, rankTag } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
+const { getLatestLeagueData, getTeamName } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
 const {
   normalizePos,
@@ -30,7 +31,7 @@ module.exports = {
 
   async execute(interaction) {
     await interaction.deferReply();
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.teams) {
       return interaction.editReply('❌ No league data loaded.');
     }
@@ -86,20 +87,17 @@ module.exports = {
 
     const lines = rankedFits.map(({ recruit, fit }, index) => {
       const overall = recruit.rank ? `#${recruit.rank}` : 'Unranked';
-      return `\`${String(index + 1).padStart(2)}\` **${recruit.name}** (${recruit.pos}) — Raw **#${fit.fitRank}** • ${overall}`;
+      return `${rankTag(index + 1)}  **${recruit.name}** (${recruit.pos}) — Fit **#${fit.fitRank}** • ${overall}`;
     });
 
     const title = position
-      ? `🧢 ${getTeamName(team)} ${position} Fits`
-      : `🧢 ${getTeamName(team)} Recruit Fits`;
+      ? `${getTeamName(team)} ${position} Fits`
+      : `${getTeamName(team)} Recruit Fits`;
 
-    const embed = new EmbedBuilder()
-      .setColor(getTeamColor(team, 0x2b4b8c))
+    const embed = card('Recruit fits', { team })
       .setTitle(title)
       .setDescription(lines.join('\n'))
-      .setThumbnail(getTeamLogoUrl(team))
-      .setFooter({ text: 'Rankings tab • Uncommitted recruits only' })
-      .setTimestamp();
+      .setFooter({ text: 'Uncommitted recruits  •  School fit and national rank' });
 
     return interaction.editReply({ embeds: [embed] });
   },

@@ -4,7 +4,9 @@
 //  conference (no recruiting data, just on-field performance).
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { buttons, beginView } = require('../utils/navigation');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { CONFERENCE_CHOICES } = require('../config/conferences');
 const { normalize, getActiveTeamIndex } = require('../utils/sheets');
 const { fetchSheetCsvCached: fetchSheetCsv } = require('../utils/sheetCache');
@@ -16,8 +18,6 @@ const {
   getLatestTeamStats,
   getTeamName,
   getConferenceStandings,
-  getConferenceLogoUrl,
-  getConferenceColor,
   getConferenceAbbrev,
   safeNumber,
   formatRecord,
@@ -117,30 +117,30 @@ module.exports = {
         .addChoices(...CONFERENCE_CHOICES)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData || !leagueData.teams) {
-      return interaction.editReply('❌ No league data loaded. Ask a mod to run `/loadweek`.');
+      return respond('❌ No league data loaded. Ask a mod to run `/loadweek`.');
     }
 
-    let confAbbrev = interaction.options.getString('conference');
+    let confAbbrev = navigation?.key ?? interaction.options.getString('conference');
     if (!confAbbrev) {
       const userTeam = await getUserTeam(leagueData, interaction.user.id);
       if (!userTeam) {
-        return interaction.editReply(
+        return respond(
           '❌ No conference specified and no linked coach found. Pass a conference or run `/iam coach:<your name>` first.'
         );
       }
       confAbbrev = getConferenceAbbrev(leagueData, userTeam.cid);
       if (!confAbbrev) {
-        return interaction.editReply(`❌ Could not determine the conference for **${userTeam.abbrev}**.`);
+        return respond(`❌ Could not determine the conference for **${userTeam.abbrev}**.`);
       }
     }
     const conf = getConferenceStandings(leagueData, confAbbrev);
     if (!conf) {
-      return interaction.editReply(`❌ Could not find conference **${confAbbrev}**.`);
+      return respond(`❌ Could not find conference **${confAbbrev}**.`);
     }
 
     confAbbrev = conf.conferenceAbbrev;
@@ -150,14 +150,14 @@ module.exports = {
       (t) => !t.disabled && t.cid === conf.cid
     );
     if (!confTeams.length) {
-      return interaction.editReply(`❌ No active teams found in **${confAbbrev}**.`);
+      return respond(`❌ No active teams found in **${confAbbrev}**.`);
     }
 
     const rows = confTeams
       .map((team) => buildTeamRow(team, currentSeason))
       .filter(Boolean);
     if (!rows.length) {
-      return interaction.editReply(`❌ No current-season data for **${confAbbrev}**.`);
+      return respond(`❌ No current-season data for **${confAbbrev}**.`);
     }
 
     // Include everyone tied for a top-three spot in /standings.
@@ -197,42 +197,36 @@ module.exports = {
         ? 'Coach sheet unavailable'
         : `**${coachedCount}** of **${confTeams.length}** teams have a listed head coach`;
 
-    const embed = new EmbedBuilder()
-      .setTitle(`🏟️ ${confAbbrev} — Conference Overview`)
-      .setColor(getConferenceColor(leagueData, confAbbrev))
+    const embed = card('Conference overview', { season: currentSeason, league: leagueData, conference: confAbbrev })
+      .setTitle(`${confAbbrev} overview`)
       .addFields(
         {
-          name: '🏆 Top Teams',
+          name: 'Top teams',
           value: leaderBoardLines.join('\n'),
           inline: false,
         },
         {
-          name: '⚔️ Offense Leaders',
+          name: 'Offensive leaders',
           value: offenseLines.join('\n'),
           inline: false,
         },
         {
-          name: '🛡️ Defense Leaders',
+          name: 'Defensive leaders',
           value: defenseLines.join('\n'),
           inline: false,
         },
         {
-          name: '📊 Conference Averages',
+          name: 'Conference averages',
           value: avgLines.join('\n'),
           inline: false,
         },
         {
-          name: '🧢 Coaching',
+          name: 'Coaching',
           value: coachValue,
           inline: false,
         }
-      )
-      .setFooter({ text: 'Football GM export + NZCFL Info' })
-      .setTimestamp();
+      );
 
-    const logo = getConferenceLogoUrl(leagueData, confAbbrev);
-    if (logo) embed.setThumbnail(logo);
-
-    return interaction.editReply({ embeds: [embed] });
+    return respond({ embeds: [embed], components: buttons('conference', 'confoverview', confAbbrev, interaction.user.id) });
   },
 };

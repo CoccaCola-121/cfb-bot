@@ -2,14 +2,13 @@
 //  commands/teamhistory.js
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getCurrentSeason,
   getLatestTeamSeason,
   findTeamByName,
-  getTeamLogoUrl,
-  getTeamColor,
   getTeamName,
   safeNumber,
   getLiveTeamRecord,
@@ -331,7 +330,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
 
     if (!leagueData) {
       return interaction.editReply('❌ No league data loaded. Ask a commissioner to run `/loadweek`.');
@@ -420,15 +419,9 @@ module.exports = {
       },
     ];
 
-    const embed = new EmbedBuilder()
-      .setTitle(`📜 ${teamLabel} (${team.abbrev}) — Program History`)
-      .setColor(getTeamColor(team, 0x2c3e50))
-      .addFields(fields)
-      .setFooter({ text: 'NZCFL Coach Resume 2.0 + Football GM export' })
-      .setTimestamp();
-
-    const logo = getTeamLogoUrl(team);
-    if (logo) embed.setThumbnail(logo);
+    const embed = card('Program history', { team })
+      .setTitle(`${teamLabel} (${team.abbrev})`)
+      .addFields(fields);
 
     return interaction.editReply({ embeds: [embed] });
   },

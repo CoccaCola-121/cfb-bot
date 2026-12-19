@@ -2,6 +2,7 @@
 //  utils/recruiting.js
 // ============================================================
 
+const { fetchSheetCsvCached } = require('./sheetCache');
 const SCHOLARSHIP_SHEET_ID = '11-87AU--uFWHfHCB3S2IbkVOrSNP2X3x1j_M5s1dFys';
 const SCHOLARSHIP_GID = '1039825625';
 
@@ -116,56 +117,6 @@ function buildVariants(...inputs) {
   return seen;
 }
 
-function parseCsvLine(line) {
-  const cells = [];
-  let cur = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      cells.push(cur);
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-
-  cells.push(cur);
-  return cells.map((x) => x.trim());
-}
-
-function parseCsv(text) {
-  return String(text || '')
-    .split(/\r?\n/)
-    .filter((line) => line.trim().length > 0)
-    .map(parseCsvLine);
-}
-
-async function fetchSheetCsv(sheetId, gid) {
-  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': 'cfb-bot/1.0',
-      Accept: 'text/csv,text/plain,*/*',
-    },
-  });
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch sheet CSV: HTTP ${res.status}`);
-  }
-
-  return res.text();
-}
-
 function parseNumber(value) {
   const cleaned = String(value ?? '').replace(/[^0-9.-]/g, '');
   if (cleaned === '') return null;
@@ -242,8 +193,7 @@ function findRecruitingRow(rows, schoolName, abbrev) {
 }
 
 async function getScholarshipInfo({ schoolName, abbrev }) {
-  const csv = await fetchSheetCsv(SCHOLARSHIP_SHEET_ID, SCHOLARSHIP_GID);
-  const rows = parseCsv(csv);
+  const rows = await fetchSheetCsvCached(SCHOLARSHIP_SHEET_ID, SCHOLARSHIP_GID, true, { exportCsv: true });
   const row = findScholarshipRow(rows, schoolName, abbrev);
 
   if (!row) return null;
@@ -267,8 +217,7 @@ async function getScholarshipInfo({ schoolName, abbrev }) {
 }
 
 async function getRecruitingInfo({ schoolName, abbrev }) {
-  const csv = await fetchSheetCsv(RECRUITING_SHEET_ID, RECRUITING_GID);
-  const rows = parseCsv(csv);
+  const rows = await fetchSheetCsvCached(RECRUITING_SHEET_ID, RECRUITING_GID, true, { exportCsv: true });
   const row = findRecruitingRow(rows, schoolName, abbrev);
 
   if (!row) {

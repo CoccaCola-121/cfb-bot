@@ -1,10 +1,10 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { buttons, beginView } = require('../utils/navigation');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { CONFERENCE_CHOICES } = require('../config/conferences');
 const {
   getLatestLeagueData,
   getConferenceStandings,
-  getConferenceLogoUrl,
-  getConferenceColor,
   getConferenceAbbrev,
 } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
@@ -155,51 +155,43 @@ module.exports = {
         .addChoices(...CONFERENCE_CHOICES)
     ),
 
-  async execute(interaction) {
-    await interaction.deferReply();
+  async execute(interaction, navigation) {
+    const respond = await beginView(interaction, navigation);
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.teams) {
-      return interaction.editReply('❌ No league data loaded.');
+      return respond('❌ No league data loaded.');
     }
 
-    let conferenceArg = interaction.options.getString('conference');
+    let conferenceArg = navigation?.key ?? interaction.options.getString('conference');
     if (!conferenceArg) {
       const userTeam = await getUserTeam(leagueData, interaction.user.id);
       if (!userTeam) {
-        return interaction.editReply(
+        return respond(
           '❌ No conference specified and no linked coach found. Pass a conference or run `/iam coach:<your name>` first.'
         );
       }
       conferenceArg = getConferenceAbbrev(leagueData, userTeam.cid);
       if (!conferenceArg) {
-        return interaction.editReply(`❌ Could not determine the conference for **${userTeam.abbrev}**.`);
+        return respond(`❌ Could not determine the conference for **${userTeam.abbrev}**.`);
       }
     }
 
     const confStandings = getConferenceStandings(leagueData, conferenceArg);
     if (!confStandings) {
-      return interaction.editReply(`❌ Could not find conference **${conferenceArg}**.`);
+      return respond(`❌ Could not find conference **${conferenceArg}**.`);
     }
 
     const race = buildRace(leagueData, confStandings);
     const lines = buildScenarios(race);
-    if (!lines.length) {
-      return interaction.editReply(`No clinch scenarios this week for **${confStandings.conferenceAbbrev}**.`);
-    }
-
     const period = race.nextDay == null ? 'Regular season complete' : `Week ${race.nextDay}`;
-    const embed = new EmbedBuilder()
-      .setTitle(`Clinch Scenarios — ${confStandings.conferenceAbbrev}`)
-      .setColor(getConferenceColor(leagueData, confStandings.conferenceAbbrev))
-      .setDescription(lines.join('\n\n').slice(0, 4000))
+    const embed = card('Championship race', { league: leagueData, conference: confStandings.conferenceAbbrev, season: leagueData.gameAttributes.season })
+      .setTitle(`${confStandings.conferenceAbbrev}  ·  ${period}`)
+      .setDescription(lines.join('\n\n').slice(0, 4000) || 'No team can clinch a berth this week.')
       .setFooter({
-        text: `${period} • Top two advance by conference record and group head-to-head. Later tiebreakers remain unresolved.`,
+        text: `Top two advance  •  Conference record, then group head-to-head. Further ties stay open.`,
       });
 
-    const logo = getConferenceLogoUrl(leagueData, confStandings.conferenceAbbrev);
-    if (logo) embed.setThumbnail(logo);
-
-    return interaction.editReply({ embeds: [embed] });
+    return respond({ embeds: [embed], components: buttons('conference', 'clinchscenarios', confStandings.conferenceAbbrev, interaction.user.id) });
   },
 };

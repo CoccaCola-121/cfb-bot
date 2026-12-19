@@ -13,7 +13,8 @@
 //   active:no          → show all-time longest streaks instead of active ones
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const { findMatchingTeam } = require('../utils/sheets');
 
 const {
@@ -27,13 +28,10 @@ const {
 } = require('../utils/h2h');
 
 const { opponentStreaks, currentStreak } = require('../utils/streakEngine');
-const { coachAttribution } = require('../utils/coachTenures');
 const { getUserCoachName, getUserTeam } = require('../utils/userMap');
 const {
   getLatestLeagueData,
   getTeamName,
-  getTeamLogoUrl,
-  getTeamColor,
 } = require('../utils/data');
 
 function displayTeamAbbrev(value, leagueData) {
@@ -99,7 +97,7 @@ function activeRunsByOpponent(games, subjectFn, getOpponent) {
 // ─── Mode handlers ──────────────────────────────────────────
 
 async function teamMode(interaction, vs, activeOnly) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
     : null;
@@ -111,7 +109,7 @@ async function teamMode(interaction, vs, activeOnly) {
   }
 
   const myName = getTeamName(myTeam);
-  const allGames = await loadAllGames();
+  const allGames = await loadAllGames({ league: leagueData });
   const subjectFn = teamSubjectFn(myName, leagueData);
   const rawOpponentFn = teamOpponentFn(myName, leagueData);
   const opponentFn = (g) => displayTeamAbbrev(rawOpponentFn(g), leagueData);
@@ -147,28 +145,18 @@ async function teamMode(interaction, vs, activeOnly) {
   const modeLabel = activeOnly ? 'Active Streaks' : 'Streaks';
   const winHeader = activeOnly ? '🟢 Active Win Streaks' : '🟢 Top 5 Win Streaks';
   const lossHeader = activeOnly ? '🔴 Active Loss Streaks' : '🔴 Top 5 Loss Streaks';
-  const embed = new EmbedBuilder()
-    .setTitle(`📈 ${myName} · ${modeLabel}${filterLabel ? ` vs ${filterLabel}` : ''}`)
-    .setColor(getTeamColor(myTeam, 0x2980b9))
+  const embed = card('Rivalries', { team: myTeam })
+    .setTitle(`${myName} · ${modeLabel}${filterLabel ? ` vs ${filterLabel}` : ''}`)
     .addFields(
       { name: winHeader,  value: trimField(winText)  },
       { name: lossHeader, value: trimField(lossText) },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
-
-  if (myTeam && getTeamLogoUrl) {
-    const logo = getTeamLogoUrl(myTeam);
-    if (logo) embed.setThumbnail(logo);
-  }
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }
 
 async function coachMode(interaction, vs, activeOnly) {
-  const leagueData = getLatestLeagueData();
+  const leagueData = await getLatestLeagueData();
   const myCoach = getUserCoachName(interaction.user.id);
   const myTeam = leagueData
     ? await getUserTeam(leagueData, interaction.user.id)
@@ -180,8 +168,8 @@ async function coachMode(interaction, vs, activeOnly) {
     );
   }
 
-  const allGames = await loadAllGames();
-  const hydrated = await hydrateCoachPerspective(allGames, myCoach);
+  const allGames = await loadAllGames({ league: leagueData });
+  const hydrated = await hydrateCoachPerspective(allGames, myCoach, leagueData);
 
   if (!hydrated.length) {
     return interaction.editReply(
@@ -192,17 +180,7 @@ async function coachMode(interaction, vs, activeOnly) {
   // Tag opponent coach (if known) so streaks group across team changes.
   const enriched = [];
   for (const g of hydrated) {
-    const oppTeam = sameTeam(g.teamA, g.__subjectTeam, leagueData)
-      ? g.teamB
-      : g.teamA;
-
-    let oppCoach = null;
-    try {
-      oppCoach = await coachAttribution(oppTeam, g.year, g.week);
-    } catch {
-      oppCoach = null;
-    }
-
+    const { __opponentTeam: oppTeam, __opponentCoach: oppCoach } = g;
     if (vs) {
       const matchesCoach = oppCoach && coachMatches(vs, oppCoach);
       const matchesTeamName = sameTeam(vs, oppTeam, leagueData);
@@ -211,8 +189,6 @@ async function coachMode(interaction, vs, activeOnly) {
 
     enriched.push({
       ...g,
-      __opponentTeam: oppTeam,
-      __opponentCoach: oppCoach,
       __opponentLabel: oppCoach || displayTeamAbbrev(oppTeam, leagueData),
     });
   }
@@ -238,17 +214,12 @@ async function coachMode(interaction, vs, activeOnly) {
   const titleLabel = activeOnly ? 'Career Active Streaks' : 'Career Streaks';
   const winHeader = activeOnly ? '🟢 Active Win Streaks' : '🟢 Top 5 Win Streaks';
   const lossHeader = activeOnly ? '🔴 Active Loss Streaks' : '🔴 Top 5 Loss Streaks';
-  const embed = new EmbedBuilder()
-    .setTitle(`📈 ${myCoach} · ${titleLabel}${filterSuffix}`)
-    .setColor(getTeamColor(myTeam, 0x9b59b6))
+  const embed = card('Coach rivalries', { team: myTeam })
+    .setTitle(`${myCoach} · ${titleLabel}${filterSuffix}`)
     .addFields(
       { name: winHeader,  value: trimField(winText)  },
       { name: lossHeader, value: trimField(lossText) },
-    )
-    .setFooter({
-      text: 'NZCFL Tracker 2.0 + Football GM export + H2H overrides',
-    })
-    .setTimestamp();
+    );
 
   return interaction.editReply({ embeds: [embed] });
 }

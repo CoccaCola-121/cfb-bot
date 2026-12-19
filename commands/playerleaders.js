@@ -4,7 +4,8 @@
 //  Shows top 10 players in a stat category from football-gm JSON
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card, rankTag, palette } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getCurrentSeason,
@@ -283,28 +284,28 @@ function formatValue(category, value) {
 }
 
 const STAT_MAP = {
-  passing_yards: { label: 'Passing Yards', emoji: '🎯' },
-  passing_tds: { label: 'Passing TDs', emoji: '🏈' },
-  interceptions_thrown: { label: 'Interceptions Thrown', emoji: '🚫' },
-  pass_yards_per_attempt: { label: 'Pass Yards Per Attempt', emoji: '📏' },
-  completion_pct: { label: 'Completion Percentage', emoji: '🎯' },
-  qb_rating: { label: 'Quarterback Rating', emoji: '📈' },
+  passing_yards: { label: 'Passing Yards' },
+  passing_tds: { label: 'Passing TDs' },
+  interceptions_thrown: { label: 'Interceptions Thrown' },
+  pass_yards_per_attempt: { label: 'Pass Yards Per Attempt' },
+  completion_pct: { label: 'Completion Percentage' },
+  qb_rating: { label: 'Quarterback Rating' },
 
-  rushing_yards: { label: 'Rushing Yards', emoji: '🏃' },
-  rushing_yards_per_attempt: { label: 'Rushing Yards Per Attempt', emoji: '⚡' },
-  rushing_tds: { label: 'Rushing TDs', emoji: '💨' },
+  rushing_yards: { label: 'Rushing Yards' },
+  rushing_yards_per_attempt: { label: 'Rushing Yards Per Attempt' },
+  rushing_tds: { label: 'Rushing TDs' },
 
-  receiving_yards: { label: 'Receiving Yards', emoji: '🙌' },
-  yards_per_reception: { label: 'Yards Per Reception', emoji: '📬' },
-  receiving_tds: { label: 'Receiving TDs', emoji: '🔥' },
+  receiving_yards: { label: 'Receiving Yards' },
+  yards_per_reception: { label: 'Yards Per Reception' },
+  receiving_tds: { label: 'Receiving TDs' },
 
-  yards_from_scrimmage: { label: 'Yards From Scrimmage', emoji: '📦' },
-  rush_rec_tds: { label: 'Rushing + Receiving TDs', emoji: '⚡' },
+  yards_from_scrimmage: { label: 'Yards From Scrimmage' },
+  rush_rec_tds: { label: 'Rushing + Receiving TDs' },
 
-  total_tackles: { label: 'Total Tackles', emoji: '💥' },
-  sacks: { label: 'Sacks', emoji: '🔨' },
-  interceptions_def: { label: 'Interceptions', emoji: '🔒' },
-  forced_fumbles: { label: 'Forced Fumbles', emoji: '👊' },
+  total_tackles: { label: 'Total Tackles' },
+  sacks: { label: 'Sacks' },
+  interceptions_def: { label: 'Interceptions' },
+  forced_fumbles: { label: 'Forced Fumbles' },
 };
 
 module.exports = {
@@ -345,7 +346,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData) {
       return interaction.editReply('❌ No league data loaded. Ask a commissioner to run `/loadweek`.');
     }
@@ -365,10 +366,9 @@ module.exports = {
 
     const allLeadersRaw = (leagueData.players || [])
       .map((player) => {
+        if (player.tid == null || player.tid < 0) return null;
         const stats = getLatestPlayerStats(player, currentSeason, false);
-
         if (!stats) return null;
-        if (player.tid === undefined || player.tid < 0) return null;
 
         const currentTeam = teamMap.get(player.tid);
         if (!currentTeam || currentTeam.disabled) return null;
@@ -398,24 +398,22 @@ module.exports = {
     }
 
     const rows = leaders.map((p) =>
-      `\`${String(p.rank).padStart(2)}.\` **${p.name}** (${p.pos}, ${p.team}) — **${formatValue(category, p.value)}**`
+      `${rankTag(p.rank)}  **${p.name}** (${p.pos}, ${p.team}) — **${formatValue(category, p.value)}**`
     );
 
     if (tieNote) {
       rows.push(tieNote);
     }
 
-    const footerParts = ['Football GM export'];
+    const footerParts = [`${weeksPlayed} weeks played`];
     if (minimumLabel) {
       footerParts.unshift(minimumLabel);
     }
 
-    const embed = new EmbedBuilder()
-      .setTitle(`${statInfo.emoji} ${statInfo.label} Leaders`)
-      .setColor(0xc8a951)
+    const embed = card('Player leaders', { season: currentSeason, color: palette.gold })
+      .setTitle(`${statInfo.label}`)
       .setDescription(rows.join('\n'))
-      .setFooter({ text: footerParts.join(' • ') })
-      .setTimestamp();
+      .setFooter({ text: footerParts.join(' • ') });
 
     return interaction.editReply({ embeds: [embed] });
   },

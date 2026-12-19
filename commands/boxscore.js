@@ -3,7 +3,8 @@
 // Compact single-game box score
 // ============================================================
 
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { card } = require('../utils/cards');
+const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
   getGamesForCurrentSeason,
@@ -13,7 +14,6 @@ const {
   getTeamName,
   safeNumber,
   getCurrentSeason,
-  getTeamColor,
 } = require('../utils/data');
 const { getUserTeam } = require('../utils/userMap');
 const { getWeekLabel, isPostseason } = require('../utils/weekLabels');
@@ -51,8 +51,14 @@ function computeQbRating(statLine) {
   return ((a + b + c + d) / 6) * 100;
 }
 
+const rosterCache = new WeakMap();
 function buildRosterByPid(leagueData) {
-  return new Map((leagueData.players || []).map((p) => [p.pid, p]));
+  if (!rosterCache.has(leagueData)) {
+    const index = new Map();
+    for (const player of leagueData.players || []) index.set(player.pid, player);
+    rosterCache.set(leagueData, index);
+  }
+  return rosterCache.get(leagueData);
 }
 
 function buildTeamGameLeaders(teamSide, leagueData, season, rosterByPid) {
@@ -229,16 +235,15 @@ function computePenaltyString(side) {
   return `${pen}-${penYds}`;
 }
 
-function buildCompactTeamBlock(teamName, leaders, side) {
+function buildCompactTeamBlock(leaders, side) {
   const turnovers = computeTeamTurnovers(side, leaders);
   const penalties = computePenaltyString(side);
 
   return [
-    `**${teamName}**`,
     fmtPasser(leaders.passer),
     fmtRusher(leaders.rusher),
     fmtReceiver(leaders.receiver),
-    `Misc: TO **${turnovers}** • Pen **${penalties}**`,
+    `Turnovers **${turnovers}**  ·  Penalties **${penalties}**`,
   ].join('\n');
 }
 
@@ -262,7 +267,7 @@ module.exports = {
   async execute(interaction) {
     await interaction.deferReply();
 
-    const leagueData = getLatestLeagueData();
+    const leagueData = await getLatestLeagueData();
     if (!leagueData?.games) {
       return interaction.editReply('❌ No game data loaded.');
     }
@@ -353,34 +358,22 @@ module.exports = {
     const homePts = safeNumber(homeSide.pts);
     const awayPts = safeNumber(awaySide.pts);
 
-    const requestedSide = requestedTeam.tid === homeSide.tid ? homeSide : awaySide;
-    const opponentSide = requestedTeam.tid === homeSide.tid ? awaySide : homeSide;
-    const requestedWon = safeNumber(requestedSide.pts) > safeNumber(opponentSide.pts);
-
     const homeLeaders = buildTeamGameLeaders(homeSide, leagueData, season, rosterByPid);
     const awayLeaders = buildTeamGameLeaders(awaySide, leagueData, season, rosterByPid);
 
     const label = getWeekLabel(requestedWeek);
-    const matchup = isPostseason(requestedWeek)
-      ? `${awayName} ${awayPts} vs ${homePts} ${homeName}`
-      : `${awayName} ${awayPts} @ ${homePts} ${homeName}`;
-
-    const embed = new EmbedBuilder()
-      .setColor(getTeamColor(requestedTeam, requestedWon ? 0x2ecc71 : 0xe74c3c))
-      .setTitle(`${label} • ${matchup}`)
+    const away = awayTeam?.abbrev || awayName;
+    const home = homeTeam?.abbrev || homeName;
+    const separator = isPostseason(requestedWeek) ? 'vs' : 'at';
+    const embed = card(`${label}  •  Final`, { season, team: requestedTeam })
+      .setTitle(`${away}  ${awayPts}   ${separator}   ${homePts}  ${home}`)
       .addFields(
-        {
-          name: '\u200B',
-          value: buildCompactTeamBlock(awayName, awayLeaders, awaySide),
-          inline: true,
-        },
-        {
-          name: '\u200B',
-          value: buildCompactTeamBlock(homeName, homeLeaders, homeSide),
-          inline: true,
-        }
-      )
-      .setTimestamp();
+        { name: awayName, value: buildCompactTeamBlock(awayLeaders, awaySide) },
+        { name: homeName, value: buildCompactTeamBlock(homeLeaders, homeSide) },
+      );
+    if (!homeLeaders.fromGame || !awayLeaders.fromGame) {
+      embed.setFooter({ text: 'Season leaders shown where game logs are missing' });
+    }
 
     return interaction.editReply({ embeds: [embed] });
   },
