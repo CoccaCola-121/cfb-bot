@@ -1,7 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
 
 const views = {
-  team: { teamstats: 'Stats', teamschedule: 'Schedule', recruitingclass: 'Recruiting', injuries: 'Injuries' },
+  team: { teamstats: 'Stats', teamschedule: 'Schedule', resume: 'Résumé', recruitingclass: 'Recruiting', injuries: 'Injuries' },
   conference: { standings: 'Standings', confoverview: 'Overview', clinchscenarios: 'Clinch scenarios' },
 };
 

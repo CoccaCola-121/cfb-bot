@@ -21,29 +21,13 @@ const {
 } = require('../utils/recruiting');
 const { getTeamClass } = require('../utils/recruitingClass');
 const { getUserTeam } = require('../utils/userMap');
+const { optionalSheet } = require('../utils/sheetCache');
 const {
   fetchCurrentRankings,
   findRankForTeam,
 } = require('../utils/currentRankings');
 
 const { ordinal, buildTeamRankMaps } = require('../utils/teamRanks');
-
-// Limit how long a stat card waits for optional sources during
-// a sheet outage. A late result can still warm the shared sheet cache.
-async function optionalSheet(promise) {
-  let timeout;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise(resolve => { timeout = setTimeout(() => resolve(null), 4500); }),
-    ]);
-  } catch (error) {
-    console.warn('[teamstats] Optional sheet unavailable:', error.message);
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 
 function formatClassRank(rank, tied = false) {
   if (!rank) return null;

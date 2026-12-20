@@ -4,7 +4,7 @@ A Discord bot for the NZCFL — a 100-team college football league simulated in 
 
 Open `/help` in Discord to browse enabled commands by category. Link your coach with `/iam` to use your current team as the default.
 
-- `/teamstats` opens a team card with buttons for the current schedule, recruiting class and injuries.
+- `/teamstats` opens a team card with buttons for the current schedule, playoff résumé, recruiting class and injuries.
 - `/standings` opens a conference card with buttons for the overview and championship race.
 - The requester can change the public card. Other readers get their own private copy when they use a control.
 
@@ -188,6 +188,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 |---|---|
 | `/standings [conference]` | Conference standings and championship game qualification |
 | `/teamstats [team]` | Full stats, offense/defense ranks, recruiting snapshot |
+| `/resume [team]` | Playoff résumé with strength of schedule, ranked wins, losses to teams below .500 and opponent records |
 | `/teamleaderboards <stat>` | Top 10 team stat leaderboards |
 | `/teamschedule [team] [year]` | Current season, historical H2H schedules, or future OOC/TBD schedule view |
 | `/playerleaders <stat>` | Top 10 players in any stat category |
@@ -195,6 +196,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 | `/scores [week]` | Game scores for a week (defaults to latest) |
 | `/boxscore <team> [week]` | Single-game box score with stat leaders |
 | `/compareteams <team1> <team2>` | Side-by-side team comparison |
+| `/commonopponents <team1> [team2]` | Records, average scoring margins and scores against shared opponents |
 | `/injuries <team>` | Current injuries and redshirts |
 | `/confoverview <conference>` | Conference-wide team stats summary |
 | `/clinchscenarios [conference]` | Scenarios for clinching either championship game berth in your conference or one you choose |
@@ -208,6 +210,23 @@ and win differential in games among the tied teams. Remaining ties share a rank.
 A team clinches only if it qualifies under every remaining win/loss scenario.
 Two teams tied for first both qualify. A tie across the cutoff stays open until
 later tiebreakers are resolved by the league.
+
+### Comparing playoff résumés
+
+Both commands accept a school name or abbreviation and use completed games
+from the current season, including the postseason. Once linked with `/iam`, you
+can use `/resume` for your school or `/commonopponents team1:PITT` to compare
+your team with Pitt. Anyone can compare two schools with
+`/commonopponents team1:WVU team2:PITT`. Each meeting counts once toward
+that school's record and average point differential, including rematches.
+
+`/resume` uses the current `/rankings` poll for all games. Opponent records
+include every final. A winning team has more wins than losses, and a team
+below .500 has more losses than wins. Schedule strength ranks schools by
+their opponents' combined winning percentage in games against other teams.
+Each meeting contributes one opponent record with all games against the
+evaluated school removed. Ties count as half a win. Schools with no eligible
+opponent games have a pending schedule rank.
 
 ### Coach Tools
 

@@ -23,10 +23,12 @@ const sections = {
     summary: 'Teams, players, schedules and the conference race.',
     lines: [
       ['teamstats [team]', 'Record, national ranks and recruiting.'],
+      ['resume [team]', 'Schedule strength, wins over the current Top 25 and losses to teams below .500.'],
       ['teamschedule [team] [year]', 'Results and upcoming games, including past and future seasons.'],
       ['boxscore [team] [week]', 'Game leaders and the final score.'],
       ['injuries [team]', 'Injuries, redshirts and depth chart roles.'],
       ['compareteams <team1> <team2>', 'Compare two teams and their playmakers.'],
+      ['commonopponents <team1> [team2]', 'Compare scores and average margins against shared opponents. Omit team2 to use your school.'],
       ['standings [conference]', 'See the race for the top two spots.'],
       ['confoverview [conference]', 'Conference leaders and averages.'],
       ['clinchscenarios [conference]', 'See who can lock up a championship berth.'],
@@ -111,7 +113,7 @@ function helpView(key, owner) {
     embed.setTitle('NZCFL playbook')
       .setDescription('Start with `/iam coach:<name>` to use your school as the default.')
       .addFields(
-        { name: 'Your team', value: '`/teamstats`  ·  Stats, schedule, recruiting and injuries' },
+        { name: 'Your team', value: '`/teamstats`  ·  Stats, schedule, résumé, recruiting and injuries' },
         { name: 'Game week', value: '`/standings`  ·  Conference leaders and clinch scenarios\n`/boxscore`  ·  Your latest final and game leaders' },
         { name: 'On the trail', value: '`/compatiblecroots`  ·  Best available fits for your school' },
       )

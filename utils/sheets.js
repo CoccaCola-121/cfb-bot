@@ -278,6 +278,16 @@ function findMatchingTeam(leagueData, query) {
   return activeIndexes(leagueData).all.get(normalize(query))?.[0] || null;
 }
 
+// User-entered schools can be ambiguous (e.g. "Tigers"). Prefer a school
+// code over a nickname and only use an alias if it identifies one team.
+function findUniqueTeam(league, query) {
+  const key = normalize(query);
+  const matches = activeIndexes(league).all.get(key) || [];
+  if (matches.length === 1) return matches[0];
+  return matches.find(team => normalize(team.abbrev) === key)
+    || matches.find(team => normalize(team.region) === key) || null;
+}
+
 module.exports = {
   parseCsv,
   fetchSheetCsv,
@@ -289,5 +299,6 @@ module.exports = {
   matchesTeam,
   shareActiveTeam,
   findMatchingTeam,
+  findUniqueTeam,
   canonicalTeamAlias,
 };

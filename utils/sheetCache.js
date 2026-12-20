@@ -73,6 +73,23 @@ function invalidateSheetCache(sheetId = null, tabIdentifier = null, byGid = fals
   }
 }
 
+// Limit how long a card waits for optional data. A late result can still
+// warm the shared sheet cache for the next request.
+async function optionalSheet(promise) {
+  let timeout;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise(resolve => { timeout = setTimeout(() => resolve(null), 4500); }),
+    ]);
+  } catch (error) {
+    console.warn('Optional sheet unavailable:', error.message);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function sheetCacheStats() {
   const now = Date.now();
   return [..._cache.entries()].map(([key, v]) => ({
@@ -86,6 +103,7 @@ function sheetCacheStats() {
 
 module.exports = {
   fetchSheetCsvCached,
+  optionalSheet,
   invalidateSheetCache,
   sheetCacheStats,
   DEFAULT_TTL_MS,
