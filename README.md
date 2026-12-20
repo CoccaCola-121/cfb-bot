@@ -222,11 +222,18 @@ that school's record and average point differential, including rematches.
 
 `/resume` uses the current `/rankings` poll for all games. Opponent records
 include every final. A winning team has more wins than losses, and a team
-below .500 has more losses than wins. Schedule strength ranks schools by
-their opponents' combined winning percentage in games against other teams.
-Each meeting contributes one opponent record with all games against the
-evaluated school removed. Ties count as half a win. Schools with no eligible
-opponent games have a pending schedule rank.
+below .500 has more losses than wins.
+
+Strength of schedule (SOS) uses **⅔ opponents' winning percentage (OWP) +
+⅓ opponents' opponents' winning percentage (OOWP)**. OWP pools the opponents'
+records in their other games. OOWP averages each opponent's own OWP.
+Both calculations exclude all games involving the evaluated school. Each
+opponent's OWP also excludes games against that opponent. Rematches count
+once per meeting and ties count as half a win.
+
+The average skips opponents with no eligible games. Early in the season,
+SOS uses OWP alone until OOWP is available. The rank stays pending if
+there are no eligible games for OWP.
 
 ### Coach Tools
 

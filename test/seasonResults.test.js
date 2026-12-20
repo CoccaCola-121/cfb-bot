@@ -50,12 +50,47 @@ test('season index counts current finals, sorts by week and follows export repla
 test('SOS weights each meeting, excludes all head-to-head scores and gives half credit for ties', () => {
   const row = getSeasonResults(league).get(0);
   assert.equal(row.sos.record.text, '5-3-3');
-  assert.equal(row.sos.pct, 6.5 / 11);
+  assert.equal(row.sos.owp, 6.5 / 11);
+  // Ohio State (.500) counts twice, BC and Pitt are .500, and VT is 1.000.
+  assert.equal(row.sos.oowp, 0.6);
+  assert.equal(row.sos.pct, (2 * (6.5 / 11) + 0.6) / 3);
+
+  const reversed = league.games.map(g => g.teams.some(side => side.tid === 0)
+    ? { ...g, teams: g.teams.map((side, i) => ({ ...side, pts: g.teams[1 - i].pts })) }
+    : g);
+  const { owp, oowp } = getSeasonResults({ ...league, games: reversed }).get(0).sos;
+  assert.equal(owp, row.sos.owp);
+  assert.equal(oowp, row.sos.oowp);
+});
+
+test('opponents’ opponents break an OWP tie and can reverse the national order', () => {
+  const games = [
+    game(1, 0, 1, 10, 0), game(1, 2, 3, 10, 0),
+    game(2, 1, 4, 10, 0), game(2, 3, 20, 10, 0),
+  ];
+  // Only the result between the two second-level opponents changes.
+  for (const [winner, loser, tougher, easier] of [[4, 20, 0, 2], [20, 4, 2, 0]]) {
+    const rows = getSeasonResults({ ...league, games: [...games, game(3, winner, loser, 7, 0)] });
+    const high = rows.get(tougher).sos;
+    const low = rows.get(easier).sos;
+    assert.equal(high.owp, 1);
+    assert.equal(low.owp, 1);
+    assert.equal(high.oowp, 1);
+    assert.equal(low.oowp, 0);
+    assert.equal(high.pct, 1);
+    assert.equal(low.pct, 2 / 3);
+    assert(high.rank < low.rank);
+  }
+});
+
+test('early SOS waits for OWP and ranks by OWP alone when OOWP is unavailable', () => {
   const early = getSeasonResults({ ...league, games: [game(1, 0, 1, 7, 0)] });
   assert.equal(early.get(0).sos, null);
   const tied = getSeasonResults({ ...league, games: [
     game(1, 0, 1, 10, 0), game(2, 2, 1, 7, 3), game(3, 3, 1, 14, 17),
   ] });
+  assert.equal(tied.get(0).sos.oowp, null);
+  assert.equal(tied.get(0).sos.pct, 0.5);
   assert.equal(tied.get(0).sos.rank, 1);
   assert.equal(tied.get(2).sos.rank, 1);
   assert.equal(tied.get(3).sos.rank, 3);
@@ -103,7 +138,9 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.match(embed.title, /#5 .*West Virginia/);
   assert.match(embed.description, /2-1-2.*1-0-1.*winning teams.*1-0-1.*Top 25/);
   assert.match(embed.footer.text, /Week 12/);
-  assert.match(embed.fields[0].value, /0\.591.*5-3-3/);
+  assert.match(embed.fields[0].value, /nationally.*0\.594/);
+  assert.match(embed.fields[0].value, /⅔.*Opponents.*0\.591.*5-3-3/);
+  assert.match(embed.fields[0].value, /⅓.*Opponents’ opponents.*0\.600/);
   assert.equal(embed.fields[1].value, '#2 tOSU');
   assert.equal(embed.fields[2].value, 'BC');
   assert.match(embed.fields[3].value, /L 17–21.*BC \(1-2\)/);
@@ -113,6 +150,14 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.equal(buttons.find(b => b.disabled).custom_id, 'nzcfl:team:resume:WVU:coach');
   await run('resume', {}, { key: 'PITT', update: true });
   assert.equal(coach.mock.callCount(), 1);
+});
+
+test('résumé labels provisional SOS when a second-level sample is missing', async t => {
+  const loaded = { ...league, games: [game(1, 0, 1, 7, 0), game(2, 1, 2, 3, 10)] };
+  const { run } = load(t, { loaded });
+  const embed = (await run('resume')).embeds[0].toJSON();
+  assert.match(embed.fields[0].value, /Opponents only.*0\.000/);
+  assert.match(embed.fields[0].value, /Opponents’ opponents.*Pending/);
 });
 
 test('missing poll leaves ranked results unknown and the rest of the résumé available', async t => {

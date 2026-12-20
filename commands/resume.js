@@ -8,6 +8,20 @@ const { getSeasonResults, recordFor, scoreLine, weekLabel } = require('../utils/
 const { card, listFields } = require('../utils/cards');
 const { beginView, buttons } = require('../utils/navigation');
 
+function formatStrength(sos) {
+  if (!sos) return 'Pending until opponents have played other teams.';
+  const overall = `**#${sos.rank}** nationally  ·  **${sos.pct.toFixed(3)}**`;
+  const direct = `**${sos.owp.toFixed(3)}** (${sos.record.text})`;
+  if (sos.oowp == null) {
+    return `${overall}\nOpponents only  ·  ${direct}\nOpponents’ opponents  ·  Pending`;
+  }
+  return [
+    overall,
+    `⅔  Opponents  ·  ${direct}`,
+    `⅓  Opponents’ opponents  ·  **${sos.oowp.toFixed(3)}**`,
+  ].join('\n');
+}
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('resume')
@@ -49,9 +63,6 @@ module.exports = {
       `**${recordFor(winning).text}** vs winning teams`,
       hasPoll ? `**${recordFor(ranked).text}** vs Top 25` : 'Top 25 unavailable',
     ];
-    const strength = sos
-      ? `**#${sos.rank}** nationally  ·  **${sos.pct.toFixed(3)}**  ·  Opponents went **${sos.record.text}** in other games.`
-      : 'Pending until opponents have played other teams.';
     const lines = finals.map(g =>
       `\`${weekLabel(g)}\`  **${scoreLine(g)}**  ·  ${opponent(g)} (${g.record.text})`
     );
@@ -59,7 +70,7 @@ module.exports = {
       .setTitle(`${rank ? `#${rank}  ` : ''}${getTeamName(team)} (${team.abbrev})`)
       .setDescription(summary.join('  ·  '))
       .addFields(
-        { name: 'Strength of schedule', value: strength },
+        { name: 'Strength of schedule', value: formatStrength(sos) },
         { name: 'Ranked wins', value: hasPoll ? rankedWins.map(opponent).join(', ') || 'None' : 'Poll unavailable', inline: true },
         { name: 'Losses to teams below .500', value: badLosses.map(opponent).join(', ') || 'None', inline: true },
         ...listFields('Results  ·  Current opponent records', lines),
