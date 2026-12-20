@@ -5,7 +5,7 @@
 const { card, rankTag, palette } = require('../utils/cards');
 const { SlashCommandBuilder } = require('discord.js');
 const { getLatestLeagueData, getTeamLeaderboards, getTeamName } = require('../utils/data');
-const { fetchSosRankings } = require('../utils/currentRankings');
+const { fetchStrengthRankings } = require('../utils/currentRankings');
 
 const CATEGORY_MAP = {
   passing_offense: { label: 'Passing Offense', unit: 'Yards per game' },
@@ -18,6 +18,7 @@ const CATEGORY_MAP = {
   total_defense: { label: 'Total Defense', unit: 'Yards per game allowed' },
   scoring_defense: { label: 'Scoring Defense', unit: 'Points per game allowed' },
   sos: { label: 'Strength of Schedule (SOS)', unit: 'League SOS rankings  •  Top 10 including ties' },
+  sor: { label: 'Strength of Record (SOR)', unit: 'League SOR rankings  •  Top 10 including ties' },
 };
 
 module.exports = {
@@ -48,12 +49,13 @@ module.exports = {
     }
 
     let lines;
-    if (stat === 'sos') {
-      const rankings = await fetchSosRankings(leagueData);
-      lines = rankings.filter(row => row.rank <= 10).map(({ rank, team }) =>
-        `${rankTag(rank)}  **${getTeamName(team)}** (${team.abbrev})`
-      );
-      if (!lines.length) return interaction.editReply('League SOS rankings are currently unavailable.');
+    if (stat === 'sos' || stat === 'sor') {
+      const rankings = await fetchStrengthRankings(leagueData);
+      lines = [...rankings.values()]
+        .filter(row => row[stat] != null && row[stat] <= 10)
+        .sort((a, b) => a[stat] - b[stat])
+        .map(({ team, [stat]: rank }) => `${rankTag(rank)}  **${getTeamName(team)}** (${team.abbrev})`);
+      if (!lines.length) return interaction.editReply(`League ${stat.toUpperCase()} rankings are currently unavailable.`);
     } else {
       const rows = getTeamLeaderboards(leagueData, stat, 10);
       if (!rows.length) return interaction.editReply(`No team data found for **${meta.label}**.`);

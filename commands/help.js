@@ -23,7 +23,7 @@ const sections = {
     summary: 'Teams, players, schedules and the conference race.',
     lines: [
       ['teamstats [team]', 'Record, national ranks and recruiting.'],
-      ['resume [team]', 'Schedule strength, wins over the current Top 25 and losses to teams below .500.'],
+      ['resume [team]', 'Strength of schedule and record, wins over the current Top 25 and losses to teams below .500.'],
       ['teamschedule [team] [year]', 'Results and upcoming games, including past and future seasons.'],
       ['boxscore [team] [week]', 'Game leaders and the final score.'],
       ['injuries [team]', 'Injuries, redshirts and depth chart roles.'],
@@ -32,7 +32,7 @@ const sections = {
       ['standings [conference]', 'See the race for the top two spots.'],
       ['confoverview [conference]', 'Conference leaders and averages.'],
       ['clinchscenarios [conference]', 'See who can lock up a championship berth.'],
-      ['teamleaderboards <stat>', 'Top 10 in offense, defense or strength of schedule (SOS).'],
+      ['teamleaderboards <stat>', 'Top 10 in offense, defense, strength of schedule (SOS) or strength of record (SOR).'],
       ['playerleaders <stat>', 'Individual stat leaders.'],
       ['playerpage <player> [team]', 'Profile, ratings and season stats.'],
       ['proghistory <player> [team]', 'Year-by-year rating changes.'],

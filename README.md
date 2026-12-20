@@ -188,8 +188,8 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 |---|---|
 | `/standings [conference]` | Conference standings and championship game qualification |
 | `/teamstats [team]` | Full stats, offense/defense ranks, recruiting snapshot |
-| `/resume [team]` | Playoff résumé with strength of schedule, ranked wins, losses to teams below .500 and opponent records |
-| `/teamleaderboards <stat>` | Top 10 offense, defense and strength of schedule (SOS) rankings |
+| `/resume [team]` | Playoff résumé with SOS, SOR, ranked wins, losses to teams below .500 and opponent records |
+| `/teamleaderboards <stat>` | Top 10 in offense, defense, strength of schedule (SOS) and strength of record (SOR) |
 | `/teamschedule [team] [year]` | Current season, historical H2H schedules, or future OOC/TBD schedule view |
 | `/playerleaders <stat>` | Top 10 players in any stat category |
 | `/playerpage <player>` | Full player profile, ratings, stats |
@@ -225,12 +225,12 @@ average point differential, including rematches.
 include every final. A winning team has more wins than losses, and a team
 below .500 has more losses than wins.
 
-`/resume` and `/teamleaderboards stat:sos` read strength of schedule from
+`/resume` reads strength of schedule and strength of record from
 the [league rankings sheet](https://docs.google.com/spreadsheets/d/1wkDFvkKurASGuRu_QeOTyb7nfORrTFqtV0OWxnWtfxY/edit#gid=1532092782).
-The Easy Display tab lists school names in column D and SOS ranks in column M.
-The leaderboard includes all schools ranked 1–10, including ties. If the sheet
-or a school's rank is missing, the bot marks SOS unavailable. The rest of the
-résumé stays available.
+The Easy Display tab lists school names in column D, SOS in M and SOR in N.
+`/teamleaderboards stat:sos` and `/teamleaderboards stat:sor` each include
+all schools ranked 1–10, including ties. A missing rank leaves the other
+rank and the rest of the résumé available.
 
 ### Coach Tools
 

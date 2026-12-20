@@ -1,7 +1,7 @@
 // ============================================================
 // utils/currentRankings.js
 // The rankings workbook publishes the Top 25 on "Previous" and
-// strength-of-schedule ranks on "Easy Display".
+// strength of schedule and strength of record on "Easy Display".
 // ============================================================
 
 const { fetchSheetCsvCached, optionalSheet } = require('./sheetCache');
@@ -16,24 +16,35 @@ const CURRENT_RANKINGS_TAB =
 
 const EASY_DISPLAY_GID = '1532092782';
 
-// Column D contains the school name. The earlier Teams column contains logos.
-// Use the published SoS numbers verbatim, including ties and gaps.
-async function fetchSosRankings(league) {
-  const rows = await optionalSheet(fetchSheetCsvCached(
-    CURRENT_RANKINGS_SHEET_ID, EASY_DISPLAY_GID, true, { range: 'D1:M102', headers: 1 }
-  ));
-  const headers = rows?.[0]?.map(normalize);
-  const rankCol = headers?.indexOf('sos');
-  if (headers?.[0] !== 'teams' || rankCol < 0) return [];
+function readRank(value) {
+  const rank = Number(value);
+  return Number.isSafeInteger(rank) && rank > 0 ? rank : null;
+}
 
+// Column D contains the school name. The earlier Teams column contains logos.
+// Keep the published ranks, including ties and gaps, independent of each other.
+async function fetchStrengthRankings(league) {
+  const rows = await optionalSheet(fetchSheetCsvCached(
+    CURRENT_RANKINGS_SHEET_ID, EASY_DISPLAY_GID, true, { range: 'D1:N102', headers: 1 }
+  ));
   const entries = new Map();
+  const headers = rows?.[0]?.map(normalize);
+  if (headers?.[0] !== 'teams') return entries;
+  const sosCol = headers.indexOf('sos');
+  const sorCol = headers.indexOf('sor');
+
   for (const row of rows.slice(1)) {
-    const rank = Number(row[rankCol]);
-    if (!Number.isSafeInteger(rank) || rank < 1) continue;
+    const sos = readRank(row[sosCol]);
+    const sor = readRank(row[sorCol]);
+    if (!sos && !sor) continue;
     const team = findUniqueTeam(league, row[0]);
-    if (team && !entries.has(team.tid)) entries.set(team.tid, { team, rank });
+    if (!team) continue;
+    const entry = entries.get(team.tid) || { team };
+    entry.sos ??= sos;
+    entry.sor ??= sor;
+    entries.set(team.tid, entry);
   }
-  return [...entries.values()].sort((a, b) => a.rank - b.rank);
+  return entries;
 }
 
 /**
@@ -118,6 +129,6 @@ module.exports = {
   CURRENT_RANKINGS_TAB,
   parseCurrentRankings,
   fetchCurrentRankings,
-  fetchSosRankings,
+  fetchStrengthRankings,
   findRankForTeam,
 };

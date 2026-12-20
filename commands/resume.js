@@ -2,7 +2,7 @@ const { SlashCommandBuilder } = require('discord.js');
 const { getLatestLeagueData, getCurrentSeason, getTeamName } = require('../utils/data');
 const { findUniqueTeam } = require('../utils/sheets');
 const { getUserTeam } = require('../utils/userMap');
-const { fetchCurrentRankings, fetchSosRankings, findRankForTeam } = require('../utils/currentRankings');
+const { fetchCurrentRankings, fetchStrengthRankings, findRankForTeam } = require('../utils/currentRankings');
 const { optionalSheet } = require('../utils/sheetCache');
 const { getSeasonResults, recordFor, scoreLine, weekLabel } = require('../utils/seasonResults');
 const { card, listFields } = require('../utils/cards');
@@ -11,7 +11,7 @@ const { beginView, buttons } = require('../utils/navigation');
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('resume')
-    .setDescription('See a team’s playoff résumé, schedule strength, ranked wins and losses below .500')
+    .setDescription('See a team’s playoff résumé, SOS, SOR, ranked wins and losses to teams below .500')
     .addStringOption(opt => opt.setName('team')
       .setDescription('School or abbreviation. Defaults to your linked team.')),
 
@@ -31,11 +31,11 @@ module.exports = {
     const season = getCurrentSeason(league);
     if (!games.length) return respond(`**${team.abbrev}** has no completed games in ${season} yet.`);
 
-    const [poll, schedules] = await Promise.all([
+    const [poll, strengths] = await Promise.all([
       optionalSheet(fetchCurrentRankings()),
-      fetchSosRankings(league),
+      fetchStrengthRankings(league),
     ]);
-    const sos = schedules.find(entry => entry.team.tid === team.tid)?.rank;
+    const { sos, sor } = strengths.get(team.tid) || {};
     const hasPoll = !!poll?.entries?.length;
     const rank = findRankForTeam(poll?.entries, team);
     const finals = games.map(game => ({
@@ -60,14 +60,15 @@ module.exports = {
       .setTitle(`${rank ? `#${rank}  ` : ''}${getTeamName(team)} (${team.abbrev})`)
       .setDescription(summary.join('  ·  '))
       .addFields(
-        { name: 'Strength of schedule', value: sos ? `**#${sos}** nationally` : 'League SOS rank unavailable' },
+        { name: 'Strength of schedule', value: sos ? `**#${sos}** nationally` : 'League SOS rank unavailable', inline: true },
+        { name: 'Strength of record', value: sor ? `**#${sor}** nationally` : 'League SOR rank unavailable', inline: true },
         { name: 'Ranked wins', value: hasPoll ? rankedWins.map(opponent).join(', ') || 'None' : 'Poll unavailable', inline: true },
         { name: 'Losses to teams below .500', value: badLosses.map(opponent).join(', ') || 'None', inline: true },
         ...listFields('Results  ·  Current opponent records', lines),
       )
       .setFooter({ text: hasPoll
-        ? `Current Top 25 (${poll.label})  •  SOS from the league rankings sheet`
-        : 'Top 25 unavailable  •  SOS from the league rankings sheet' });
+        ? `Current Top 25 (${poll.label})  •  SOS and SOR from the league rankings sheet`
+        : 'Top 25 unavailable  •  SOS and SOR from the league rankings sheet' });
     return respond({ embeds: [embed], components: buttons('team', 'resume', team.abbrev, interaction.user.id) });
   },
 };

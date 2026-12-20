@@ -56,13 +56,13 @@ test('shared opponents group every rematch once per side and exclude head-to-hea
   ]);
 });
 
-// Easy Display D:M. Poll order and average rank differ from the SoS column.
+// Easy Display D:N. Poll, SOS and SOR have different ordering and ties.
 const sheet = [
-  'Teams,Average Rank,#1 Votes,Top 5 Votes,Top 10 Votes,W,L,Conference,Conference,SoS',
-  'West Virginia,1.83,4,6,6,5,1,,B12,49',
-  'Pitt,2.17,2,6,6,5,1,,ACC,10',
-  'Ohio State,4.00,0,5,6,4,2,,B10,1',
-  'BC,4.17,0,5,6,4,2,,ACC,10',
+  'Teams,Average Rank,#1 Votes,Top 5 Votes,Top 10 Votes,W,L,Conference,Conference,SoS,SoR',
+  'West Virginia,1.83,4,6,6,5,1,,B12,49,10',
+  'Pitt,2.17,2,6,6,5,1,,ACC,10,12',
+  'Ohio State,4.00,0,5,6,4,2,,B10,1,10',
+  'BC,4.17,0,5,6,4,2,,ACC,10,2',
 ].join('\n');
 
 function load(t, { loaded = league, linked = teams[0], current = poll, csv = sheet } = {}) {
@@ -103,10 +103,12 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.match(embed.description, /2-1-2.*1-0-1.*winning teams.*1-0-1.*Top 25/);
   assert.match(embed.footer.text, /Week 12/);
   assert.equal(embed.fields[0].value, '**#49** nationally');
-  assert.equal(embed.fields[1].value, '#2 tOSU');
-  assert.equal(embed.fields[2].value, 'BC');
-  assert.match(embed.fields[3].value, /L 17–21.*BC \(1-2\)/);
-  assert.match(embed.fields[3].value, /CCG.*T 21–21.*#2 tOSU \(2-1-2\)/);
+  assert.equal(embed.fields[1].name, 'Strength of record');
+  assert.equal(embed.fields[1].value, '**#10** nationally');
+  assert.equal(embed.fields[2].value, '#2 tOSU');
+  assert.equal(embed.fields[3].value, 'BC');
+  assert.match(embed.fields[4].value, /L 17–21.*BC \(1-2\)/);
+  assert.match(embed.fields[4].value, /CCG.*T 21–21.*#2 tOSU \(2-1-2\)/);
   const buttons = reply.components[0].toJSON().components;
   assert.equal(buttons.length, 5);
   assert.equal(buttons.find(b => b.disabled).custom_id, 'nzcfl:team:resume:WVU:coach');
@@ -114,30 +116,41 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.equal(coach.mock.callCount(), 1);
 });
 
-test('SOS leaderboard and résumé share one Easy Display lookup and preserve the sheet ranks', async t => {
+test('SOS, SOR and résumé share one Easy Display lookup and preserve independent ranks and ties', async t => {
   const { run, commands, fetchSheet } = load(t);
   const { choices } = commands.teamleaderboards.data.toJSON().options[0];
-  assert.equal(choices.length, 9);
+  assert.equal(choices.length, 10);
   assert(choices.some(c => c.value === 'sos' && c.name.includes('SOS')));
-  const [leaders, resume] = await Promise.all([
-    run('teamleaderboards', { stat: 'sos' }), run('resume', { team: 'PITT' }),
+  assert(choices.some(c => c.value === 'sor' && c.name.includes('SOR')));
+  const [leaders, sor, resume] = await Promise.all([
+    run('teamleaderboards', { stat: 'sos' }), run('teamleaderboards', { stat: 'sor' }),
+    run('resume', { team: 'PITT' }),
   ]);
   assert.equal(fetchSheet.mock.callCount(), 1);
   const url = new URL(fetchSheet.mock.calls[0].arguments[0]);
   assert(url.pathname.includes(rankings.CURRENT_RANKINGS_SHEET_ID));
   assert.equal(url.searchParams.get('gid'), '1532092782');
-  assert.equal(url.searchParams.get('range'), 'D1:M102');
+  assert.equal(url.searchParams.get('range'), 'D1:N102');
   assert.equal(url.searchParams.get('headers'), '1');
   assert.equal(resume.embeds[0].toJSON().fields[0].value, '**#10** nationally');
+  assert.equal(resume.embeds[0].toJSON().fields[1].value, '**#12** nationally');
   const lines = leaders.embeds[0].toJSON().description.split('\n');
   assert.equal(lines.length, 3);
   assert.match(lines[0], /^` 1`.*Ohio State/);
   assert.match(lines[1], /^`10`.*Pittsburgh/);
   assert.match(lines[2], /^`10`.*Boston College/);
-  fetchSheet.mock.mockImplementation(async () => new Response(sheet.replace('B12,49', 'B12,9')));
+  const sorBoard = sor.embeds[0].toJSON();
+  assert.match(sorBoard.title, /Strength of Record/);
+  const sorLines = sorBoard.description.split('\n');
+  assert.equal(sorLines.length, 3);
+  assert.match(sorLines[0], /^` 2`.*Boston College/);
+  assert.match(sorLines[1], /^`10`.*West Virginia/);
+  assert.match(sorLines[2], /^`10`.*Ohio State/);
+  fetchSheet.mock.mockImplementation(async () => new Response(sheet.replace('B12,49,10', 'B12,9,5')));
   invalidateSheetCache();
   const refreshed = await run('resume');
   assert.equal(refreshed.embeds[0].toJSON().fields[0].value, '**#9** nationally');
+  assert.equal(refreshed.embeds[0].toJSON().fields[1].value, '**#5** nationally');
 });
 
 test('SOS skips invalid ranks, duplicate aliases, ambiguous schools and inactive teams', async t => {
@@ -145,20 +158,36 @@ test('SOS skips invalid ranks, duplicate aliases, ambiguous schools and inactive
     'Teams,SoS', 'West Virginia,#N/A', 'BC,0', 'VT,', 'Ohio State,2.5',
     'Tigers,3', 'OLD,1', 'Pitt,100', 'Pittsburgh,100',
   ].join('\n') });
-  assert.deepEqual(await rankings.fetchSosRankings(league), [{ team: teams[1], rank: 100 }]);
+  assert.deepEqual(await rankings.fetchStrengthRankings(league),
+    new Map([[1, { team: teams[1], sos: 100, sor: null }]]));
+});
+
+test('invalid SOR leaves SOS available and valid SOR rows survive missing SOS', async t => {
+  const { run } = load(t, { csv: [
+    'Teams,SoR,SoS', 'WVU,#N/A,4', 'Pitt,7,', 'Ohio State,0,2', 'BC,2.5,1', 'VT,,3',
+  ].join('\n') });
+  const embed = (await run('resume')).embeds[0].toJSON();
+  assert.equal(embed.fields[0].value, '**#4** nationally');
+  assert.match(embed.fields[1].value, /SOR.*unavailable/);
+  const sor = await run('teamleaderboards', { stat: 'sor' });
+  assert.equal(sor.embeds[0].toJSON().description, '` 7`  **Pittsburgh Panthers** (PITT)');
 });
 
 test('missing SOS cannot substitute a poll rank or a locally calculated rank', async t => {
   const { run, fetchSheet } = load(t, { csv: 'Teams,Average Rank,SoR\nWest Virginia,2,1' });
   const embed = (await run('resume')).embeds[0].toJSON();
   assert.match(embed.fields[0].value, /unavailable/);
+  assert.equal(embed.fields[1].value, '**#1** nationally');
   assert.match(embed.title, /#5 .*West Virginia/);
-  assert.equal(embed.fields[1].value, '#2 tOSU');
+  assert.equal(embed.fields[2].value, '#2 tOSU');
   invalidateSheetCache();
   fetchSheet.mock.mockImplementation(async () => new Response('', { status: 503 }));
   t.mock.method(console, 'warn', () => {});
   assert.match(await run('teamleaderboards', { stat: 'sos' }), /SOS.*unavailable/);
-  assert.match((await run('resume')).embeds[0].toJSON().fields[0].value, /unavailable/);
+  assert.match(await run('teamleaderboards', { stat: 'sor' }), /SOR.*unavailable/);
+  const fields = (await run('resume')).embeds[0].toJSON().fields;
+  assert.match(fields[0].value, /SOS.*unavailable/);
+  assert.match(fields[1].value, /SOR.*unavailable/);
 });
 
 test('offense and defense leaderboards keep per-game values without requesting a sheet', async t => {
@@ -183,8 +212,9 @@ test('missing poll leaves ranked results unknown and the rest of the résumé av
   const embed = (await run('resume', { team: 'wvu' })).embeds[0].toJSON();
   assert.match(embed.description, /2-1-2.*Top 25 unavailable/);
   assert.equal(embed.fields[0].value, '**#49** nationally');
-  assert.match(embed.fields[1].value, /unavailable/);
-  assert.equal(embed.fields[2].value, 'BC');
+  assert.equal(embed.fields[1].value, '**#10** nationally');
+  assert.match(embed.fields[2].value, /unavailable/);
+  assert.equal(embed.fields[3].value, 'BC');
 });
 
 test('comparison uses per-game margins and either two explicit schools or a linked second school', async t => {
