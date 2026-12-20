@@ -73,7 +73,7 @@ function load(t, { loaded = league, linked = teams[0], current = poll, csv = she
   const coach = t.mock.method(userMap, 'getUserTeam', async () => linked);
   const fetchPoll = t.mock.method(rankings, 'fetchCurrentRankings', async () => current);
   const commands = {};
-  for (const name of ['resume', 'commonopponents', 'teamleaderboards']) {
+  for (const name of ['resume', 'commonopponents', 'teamleaderboards', 'compareteams']) {
     const path = require.resolve(`../commands/${name}`);
     delete require.cache[path];
     commands[name] = require(path);
@@ -188,6 +188,40 @@ test('missing SOS cannot substitute a poll rank or a locally calculated rank', a
   const fields = (await run('resume')).embeds[0].toJSON().fields;
   assert.match(fields[0].value, /SOS.*unavailable/);
   assert.match(fields[1].value, /SOR.*unavailable/);
+});
+
+const matchup = {
+  ...league,
+  teams: teams.slice(0, 2).map(team => ({
+    ...team, seasons: [{ season: 2064, won: 1, lost: 0 }],
+    stats: [{ season: 2064, gp: 1, pts: 24, oppPts: 10 }],
+  })),
+};
+
+test('compareteams shares the résumé lookup and keeps the right ranks with each school', async t => {
+  const { run, fetchSheet } = load(t, { loaded: matchup });
+  const [comparison, resume] = await Promise.all([
+    run('compareteams', { team1: 'PITT', team2: 'WVU' }),
+    run('resume', { team: 'WVU' }),
+  ]);
+  assert.equal(fetchSheet.mock.callCount(), 1);
+  const fields = comparison.embeds[0].toJSON().fields;
+  assert.match(fields[0].name, /Pittsburgh/);
+  assert.match(fields[0].value, /^SOS \*\*#10\*\*.*SOR \*\*#12\*\*/);
+  assert.match(fields[1].name, /West Virginia/);
+  assert.match(fields[1].value, /^SOS \*\*#49\*\*.*SOR \*\*#10\*\*/);
+  assert.match(fields[1].value, /PPG.*24\.0/);
+  assert.match(fields[2].name, /PITT playmakers/);
+  assert.equal(resume.embeds[0].toJSON().fields[1].value, '**#10** nationally');
+});
+
+test('compareteams keeps both stat columns when ranks are partial or missing', async t => {
+  const { run } = load(t, { loaded: matchup, csv: 'Teams,SoS,SoR\nPitt,,7' });
+  const reply = await run('compareteams', { team1: 'WVU', team2: 'PITT' });
+  const fields = reply.embeds[0].toJSON().fields;
+  assert.match(fields[0].value, /^SOS —.*SOR —/);
+  assert.match(fields[1].value, /^SOS —.*SOR \*\*#7\*\*/);
+  assert(fields.slice(0, 2).every(field => field.value.includes('PPG')));
 });
 
 test('offense and defense leaderboards keep per-game values without requesting a sheet', async t => {

@@ -263,6 +263,7 @@ test('teamstats starts independent lookups together and reuses every sheet on a 
     const rows = {
       '2064 Recruiting': [header, ['1', 'Old Label', 'QB', '18', '56', '91', 'TCU']],
       'Previous': [['Week 6', 'Rank'], ['TCU', '3']],
+      '1532092782': [['Teams', 'SoS', 'SoR'], ['Texas Christian', '42', '12']],
       '1039825625': [['School', 'Conference', 'SOS', 'Open'], ['TCU', 'B12', '9', '5']],
     };
     return new Response(csv(rows[tab] || [rankings[0], ['4', 'TCU', '5.300', '1']]));
@@ -273,9 +274,10 @@ test('teamstats starts independent lookups together and reuses every sheet on a 
   const started = calls.length;
   release();
   const card = await first;
-  assert.equal(started, 4);
+  assert.equal(started, 5);
   assert.match(card.title, /#3/);
+  assert.match(card.description, /SOS \*\*#42\*\*.*SOR \*\*#12\*\*/);
   assert.match(card.fields.find(f => f.name === 'Recruiting').value, /Open scholarships: \*\*5\*\*/);
   assert.deepEqual(await execute(command, 'TCU'), card);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });

@@ -187,7 +187,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 | Command | Description |
 |---|---|
 | `/standings [conference]` | Conference standings and championship game qualification |
-| `/teamstats [team]` | Full stats, offense/defense ranks, recruiting snapshot |
+| `/teamstats [team]` | Full stats, SOS, SOR, offense/defense ranks and recruiting snapshot |
 | `/resume [team]` | Playoff résumé with SOS, SOR, ranked wins, losses to teams below .500 and opponent records |
 | `/teamleaderboards <stat>` | Top 10 in offense, defense, strength of schedule (SOS) and strength of record (SOR) |
 | `/teamschedule [team] [year]` | Current season, historical H2H schedules, or future OOC/TBD schedule view |
@@ -195,7 +195,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 | `/playerpage <player>` | Full player profile, ratings, stats |
 | `/scores [week]` | Game scores for a week (defaults to latest) |
 | `/boxscore <team> [week]` | Single-game box score with stat leaders |
-| `/compareteams <team1> <team2>` | Side-by-side team comparison |
+| `/compareteams <team1> <team2>` | Side-by-side SOS, SOR, team stats and playmakers |
 | `/commonopponents <team1> [team2] …` | Records, average scoring margins and scores against opponents every selected team played |
 | `/injuries <team>` | Current injuries and redshirts |
 | `/confoverview <conference>` | Conference-wide team stats summary |
@@ -225,12 +225,12 @@ average point differential, including rematches.
 include every final. A winning team has more wins than losses, and a team
 below .500 has more losses than wins.
 
-`/resume` reads strength of schedule and strength of record from
+`/resume`, `/teamstats` and `/compareteams` read strength of schedule and strength of record from
 the [league rankings sheet](https://docs.google.com/spreadsheets/d/1wkDFvkKurASGuRu_QeOTyb7nfORrTFqtV0OWxnWtfxY/edit#gid=1532092782).
 The Easy Display tab lists school names in column D, SOS in M and SOR in N.
 `/teamleaderboards stat:sos` and `/teamleaderboards stat:sor` each include
 all schools ranked 1–10, including ties. A missing rank leaves the other
-rank and the rest of the résumé available.
+rank and the rest of each card available.
 
 ### Coach Tools
 

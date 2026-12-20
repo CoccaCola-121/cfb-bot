@@ -16,6 +16,11 @@ function rankTag(rank) {
   return `\`${String(rank).padStart(2)}\``;
 }
 
+function strengthLine(ranks) {
+  const display = rank => rank ? `**#${rank}**` : '—';
+  return `SOS ${display(ranks?.sos)}  ·  SOR ${display(ranks?.sor)}`;
+}
+
 // Split on complete rows. A long class can fill several Discord fields.
 function listFields(name, lines, empty = '—') {
   const fields = [];
@@ -33,4 +38,4 @@ function listFields(name, lines, empty = '—') {
   return fields;
 }
 
-module.exports = { card, palette, rankTag, listFields };
+module.exports = { card, palette, rankTag, strengthLine, listFields };

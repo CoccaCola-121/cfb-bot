@@ -3,7 +3,7 @@
 // ============================================================
 
 const { buttons, beginView } = require('../utils/navigation');
-const { card } = require('../utils/cards');
+const { card, strengthLine } = require('../utils/cards');
 const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
@@ -24,6 +24,7 @@ const { getUserTeam } = require('../utils/userMap');
 const { optionalSheet } = require('../utils/sheetCache');
 const {
   fetchCurrentRankings,
+  fetchStrengthRankings,
   findRankForTeam,
 } = require('../utils/currentRankings');
 
@@ -85,10 +86,11 @@ module.exports = {
       return respond(`❌ No current-season data found for **${query}**.`);
     }
 
-    const [scholarshipInfo, rankings, recruitingInfo] = await Promise.all([
+    const [scholarshipInfo, rankings, recruitingInfo, strengths] = await Promise.all([
       optionalSheet(getScholarshipInfo({ schoolName: team.region, abbrev: team.abbrev })),
       optionalSheet(fetchCurrentRankings()),
       optionalSheet(getTeamClass(leagueData, team)),
+      fetchStrengthRankings(leagueData),
     ]);
     const currentRank = findRankForTeam(rankings?.entries, team);
     const rankMaps = buildTeamRankMaps(leagueData, currentSeason);
@@ -150,7 +152,10 @@ module.exports = {
     const confRecord = formatRecord(season.wonConf ?? 0, season.lostConf ?? 0, season.tiedConf ?? 0);
     const embed = card('Team stats', { season: currentSeason, team })
       .setTitle(`${currentRank ? `#${currentRank}  ` : ''}${getTeamName(team)} (${team.abbrev})`)
-      .setDescription(`**${formatRecord(wins, losses, ties)}** overall  ·  **${confRecord}** conference  ·  **${streak}**\n${conferenceName}`)
+      .setDescription([
+        `**${formatRecord(wins, losses, ties)}** overall  ·  **${confRecord}** conference  ·  **${streak}**`,
+        `${conferenceName}  ·  ${strengthLine(strengths.get(team.tid))}`,
+      ].join('\n'))
       .addFields(
         { name: 'Offense', value: offense.join('\n'), inline: true },
         { name: 'Defense', value: defense.join('\n'), inline: true },

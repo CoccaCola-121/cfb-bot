@@ -2,7 +2,8 @@
 //  commands/compareteams.js
 // ============================================================
 
-const { card } = require('../utils/cards');
+const { card, strengthLine } = require('../utils/cards');
+const { fetchStrengthRankings } = require('../utils/currentRankings');
 const { SlashCommandBuilder } = require('discord.js');
 const {
   getLatestLeagueData,
@@ -149,6 +150,7 @@ module.exports = {
     const b = buildTeamSummary(team2, season2, stats2);
 
     const rankMaps = buildTeamRankMaps(leagueData, currentSeason);
+    const strengths = await fetchStrengthRankings(leagueData);
 
     function teamStats(row) {
       const stat = (label, value, key) => {
@@ -156,6 +158,7 @@ module.exports = {
         return `${label}  **${value}**${rank ? ` · ${ordinal(rank)}` : ''}`;
       };
       return [
+        strengthLine(strengths.get(row.tid)),
         stat('PPG', fmt(row.ppg), 'ppg'),
         stat('Allowed', fmt(row.papg), 'papg'),
         stat('Pass', row.passYds, 'pssYds'),
