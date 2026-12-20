@@ -50,8 +50,8 @@ test('season index counts current finals, sorts by week and follows export repla
 
 test('shared opponents group every rematch once per side and exclude head-to-head games', () => {
   const next = getSeasonResults({ ...league, games: [...league.games, game(14, 1, 2, 21, 20)] });
-  const shared = commonOpponents(next.get(0), next.get(1));
-  assert.deepEqual(shared.map(g => [g.opponent.abbrev, g.first.length, g.second.length]), [
+  const shared = commonOpponents([next.get(0), next.get(1)]);
+  assert.deepEqual(shared.map(g => [g.opponent.abbrev, ...g.meetings.map(games => games.length)]), [
     ['tOSU', 2, 2], ['BC', 1, 1],
   ]);
 });
@@ -190,7 +190,8 @@ test('missing poll leaves ranked results unknown and the rest of the résumé av
 test('comparison uses per-game margins and either two explicit schools or a linked second school', async t => {
   const { run, coach, fetchPoll, fetchSheet, commands } = load(t);
   const options = commands.commonopponents.data.toJSON().options;
-  assert.deepEqual(options.map(o => [o.name, o.required]), [['team1', true], ['team2', false]]);
+  assert.deepEqual(options.map(o => o.name), ['team1', 'team2', 'team3', 'team4', 'team5', 'team6']);
+  assert.deepEqual(options.map(o => o.required), [true, false, false, false, false, false]);
   const reply = await run('commonopponents', { team1: 'west virginia', team2: 'pitt' });
   assert.equal(coach.mock.callCount(), 0);
   const embed = reply.embeds[0].toJSON();
@@ -205,6 +206,65 @@ test('comparison uses per-game margins and either two explicit schools or a link
   assert.equal(fetchPoll.mock.callCount(), 0);
 });
 
+test('three schools must all have faced the opponent and every rematch counts once', async t => {
+  const { run, coach } = load(t);
+  const reply = await run('commonopponents', { team1: 'WVU', team2: 'PITT', team3: 'VT' });
+  const embed = reply.embeds[0].toJSON();
+  assert.match(embed.title, /WVU.*PITT.*VT/);
+  assert.match(embed.description, /1.*shared opponent/);
+  assert.match(embed.fields[0].value, /1-0-1.*\+7\.0/);
+  assert.match(embed.fields[1].value, /0-1.*-10\.0/);
+  assert.match(embed.fields[2].value, /0-0-1.*0\.0/);
+  assert.match(embed.fields[3].value, /Ohio State.*\nWVU.*W 24–10.*T 21–21.*\nPITT.*L 3–13.*\nVT.*T 0–0/);
+  assert.doesNotMatch(embed.fields[3].value, /Boston College/);
+  assert.equal(coach.mock.callCount(), 0);
+  const none = await run('commonopponents', { team1: 'WVU, PITT, VT, Ohio State' });
+  assert.match(none, /no common opponents/);
+});
+
+test('lists and separate fields yield the same first six distinct schools without overflow notices', async t => {
+  const games = [0, 1, 2, 3, 4, 20].map((id, i) => game(i + 1, id, 21, 21 + i, 7));
+  const { run, coach } = load(t, { loaded: { ...league, games } });
+  const fields = await run('commonopponents', {
+    team1: 'WVU', team2: 'PITT', team3: 'tOSU', team4: 'BC', team5: 'VT', team6: 'MIZ',
+  });
+  const list = await run('commonopponents', {
+    team1: 'West Virginia, WVU, Pitt, Ohio State, BC, Virginia Tech, MIZ, LSU, invalid',
+  });
+  const mixed = await run('commonopponents', {
+    team1: 'WVU, Pitt', team3: 'Ohio State', team4: 'BC, VT', team6: 'MIZ, LSU',
+  });
+  const embed = fields.embeds[0].toJSON();
+  assert.deepEqual(list.embeds[0].toJSON(), embed);
+  assert.deepEqual(mixed.embeds[0].toJSON(), embed);
+  assert.equal(list.content, undefined);
+  assert.equal(embed.fields.length, 7);
+  assert.match(embed.title, /WVU.*PITT.*tOSU.*BC.*VT.*MIZ/);
+  assert.match(embed.fields[6].value, /\*\*LSU\*\* \(0-6\)/);
+  for (const [i, team] of teams.slice(0, 6).entries()) {
+    assert.equal(embed.fields[i].name, team.region);
+    assert(embed.fields[6].value.includes(`${team.abbrev}  **W ${21 + i}–7**`));
+  }
+  assert.equal(coach.mock.callCount(), 0);
+});
+
+test('six schools with a full shared schedule keep all 72 scores within Discord field limits', async t => {
+  const selected = teams.slice(0, 6);
+  const opponents = Array.from({ length: 12 }, (_, i) =>
+    ({ tid: 30 + i, region: `School ${i}`, abbrev: `S${i}` }));
+  const games = selected.flatMap((team, i) => opponents.map((opponent, j) =>
+    game(1 + (i + j) % 12, team.tid, opponent.tid, 28, 17)));
+  const { run } = load(t, { loaded: { ...league, games, teams: [...selected, ...opponents] } });
+  const reply = await run('commonopponents', { team1: selected.map(t => t.abbrev).join(', ') });
+  const card = reply.embeds[0];
+  const { fields } = card.toJSON();
+  assert(card.length <= 6000 && fields.length <= 25);
+  assert(fields.every(field => field.value.length <= 1024));
+  const lines = fields.slice(6).map(field => field.value).join('\n');
+  assert.equal(lines.match(/W 28–17/g).length, 72);
+  for (const opponent of opponents) assert(lines.includes(`**${opponent.region}**`));
+});
+
 test('unlinked users, ambiguous or inactive schools and empty results get actionable replies', async t => {
   const { run, fetchPoll } = load(t, { linked: null });
   assert.match(await run('resume'), /\/iam/);
@@ -213,8 +273,9 @@ test('unlinked users, ambiguous or inactive schools and empty results get action
   assert.match(await run('resume', { team: 'LSU' }), /no completed games/);
   assert.match(await run('commonopponents', { team1: 'BC' }), /\/iam/);
   assert.match(await run('commonopponents', { team1: 'BC', team2: 'Boston College' }), /different/);
-  assert.match(await run('commonopponents', { team1: 'WVU', team2: 'LSU' }), /no completed games/);
+  assert.match(await run('commonopponents', { team1: 'WVU', team2: 'LSU' }), /no common opponents/);
   assert.match(await run('commonopponents', { team1: 'WVU', team2: 'OLD' }), /team2/);
+  assert.match(await run('commonopponents', { team1: 'WVU, PITT', team3: 'Tigers' }), /team3/);
   assert.equal(fetchPoll.mock.callCount(), 0);
 });
 

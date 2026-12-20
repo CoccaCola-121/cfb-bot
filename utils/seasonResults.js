@@ -58,16 +58,21 @@ function getSeasonResults(league) {
   return rows;
 }
 
-// Group before comparing so repeat meetings never multiply each other.
-function commonOpponents(a, b) {
+// Keep one list of meetings per school in input order. A rematch adds a
+// score to that school's list and can't stand in for another school's game.
+function commonOpponents(rows) {
   const groups = new Map();
-  for (const game of a.games) {
-    const key = game.opponent.tid;
-    if (!groups.has(key)) groups.set(key, { opponent: game.opponent, first: [], second: [] });
-    groups.get(key).first.push(game);
+  for (const [index, row] of rows.entries()) {
+    for (const game of row.games) {
+      const { opponent } = game;
+      if (!groups.has(opponent.tid)) {
+        if (index > 0) continue;
+        groups.set(opponent.tid, { opponent, meetings: rows.map(() => []) });
+      }
+      groups.get(opponent.tid).meetings[index].push(game);
+    }
   }
-  for (const game of b.games) groups.get(game.opponent.tid)?.second.push(game);
-  return [...groups.values()].filter(group => group.second.length);
+  return [...groups.values()].filter(group => group.meetings.every(games => games.length));
 }
 
 module.exports = { getSeasonResults, commonOpponents, recordFor, scoreLine, weekLabel };

@@ -28,7 +28,7 @@ const sections = {
       ['boxscore [team] [week]', 'Game leaders and the final score.'],
       ['injuries [team]', 'Injuries, redshirts and depth chart roles.'],
       ['compareteams <team1> <team2>', 'Compare two teams and their playmakers.'],
-      ['commonopponents <team1> [team2]', 'Compare scores and average margins against shared opponents. Omit team2 to use your school.'],
+      ['commonopponents <team1> [team2] …', 'Compare teams against opponents they all played. Paste a comma-separated list or enter one school to use your coach link.'],
       ['standings [conference]', 'See the race for the top two spots.'],
       ['confoverview [conference]', 'Conference leaders and averages.'],
       ['clinchscenarios [conference]', 'See who can lock up a championship berth.'],

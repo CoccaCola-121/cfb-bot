@@ -196,7 +196,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 | `/scores [week]` | Game scores for a week (defaults to latest) |
 | `/boxscore <team> [week]` | Single-game box score with stat leaders |
 | `/compareteams <team1> <team2>` | Side-by-side team comparison |
-| `/commonopponents <team1> [team2]` | Records, average scoring margins and scores against shared opponents |
+| `/commonopponents <team1> [team2] …` | Records, average scoring margins and scores against opponents every selected team played |
 | `/injuries <team>` | Current injuries and redshirts |
 | `/confoverview <conference>` | Conference-wide team stats summary |
 | `/clinchscenarios [conference]` | Scenarios for clinching either championship game berth in your conference or one you choose |
@@ -216,9 +216,10 @@ later tiebreakers are resolved by the league.
 Both commands accept a school name or abbreviation and use completed games
 from the current season, including the postseason. Once linked with `/iam`, you
 can use `/resume` for your school or `/commonopponents team1:PITT` to compare
-your team with Pitt. Anyone can compare two schools with
-`/commonopponents team1:WVU team2:PITT`. Each meeting counts once toward
-that school's record and average point differential, including rematches.
+your team with Pitt. Enter schools separately or paste a list like
+`/commonopponents team1:WVU, PITT, BC`. Only opponents every selected team
+has played qualify. Each meeting counts once toward that school's record and
+average point differential, including rematches.
 
 `/resume` uses the current `/rankings` poll for all games. Opponent records
 include every final. A winning team has more wins than losses, and a team
