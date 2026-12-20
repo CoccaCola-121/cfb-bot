@@ -1,13 +1,11 @@
 // ============================================================
 // utils/currentRankings.js
-// Shared loader/parser for the current-season Top 25 from the
-// mock committee rankings sheet ("Previous" tab). Used by:
-//   • /rankings   — to render the Top 25
-//   • /teamstats  — to prepend #X to the team title when ranked
+// The rankings workbook publishes the Top 25 on "Previous" and
+// strength-of-schedule ranks on "Easy Display".
 // ============================================================
 
-const { fetchSheetCsvCached } = require('./sheetCache');
-const { matchesTeam } = require('./sheets');
+const { fetchSheetCsvCached, optionalSheet } = require('./sheetCache');
+const { matchesTeam, findUniqueTeam, normalize } = require('./sheets');
 
 const CURRENT_RANKINGS_SHEET_ID =
   process.env.CURRENT_RANKINGS_SHEET_ID ||
@@ -15,6 +13,28 @@ const CURRENT_RANKINGS_SHEET_ID =
 
 const CURRENT_RANKINGS_TAB =
   process.env.CURRENT_RANKINGS_TAB || 'Previous';
+
+const EASY_DISPLAY_GID = '1532092782';
+
+// Column D contains the school name. The earlier Teams column contains logos.
+// Use the published SoS numbers verbatim, including ties and gaps.
+async function fetchSosRankings(league) {
+  const rows = await optionalSheet(fetchSheetCsvCached(
+    CURRENT_RANKINGS_SHEET_ID, EASY_DISPLAY_GID, true, { range: 'D1:M102', headers: 1 }
+  ));
+  const headers = rows?.[0]?.map(normalize);
+  const rankCol = headers?.indexOf('sos');
+  if (headers?.[0] !== 'teams' || rankCol < 0) return [];
+
+  const entries = new Map();
+  for (const row of rows.slice(1)) {
+    const rank = Number(row[rankCol]);
+    if (!Number.isSafeInteger(rank) || rank < 1) continue;
+    const team = findUniqueTeam(league, row[0]);
+    if (team && !entries.has(team.tid)) entries.set(team.tid, { team, rank });
+  }
+  return [...entries.values()].sort((a, b) => a.rank - b.rank);
+}
 
 /**
  * Parse the rankings sheet rows.
@@ -98,5 +118,6 @@ module.exports = {
   CURRENT_RANKINGS_TAB,
   parseCurrentRankings,
   fetchCurrentRankings,
+  fetchSosRankings,
   findRankForTeam,
 };

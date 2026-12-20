@@ -2,25 +2,11 @@ const { SlashCommandBuilder } = require('discord.js');
 const { getLatestLeagueData, getCurrentSeason, getTeamName } = require('../utils/data');
 const { findUniqueTeam } = require('../utils/sheets');
 const { getUserTeam } = require('../utils/userMap');
-const { fetchCurrentRankings, findRankForTeam } = require('../utils/currentRankings');
+const { fetchCurrentRankings, fetchSosRankings, findRankForTeam } = require('../utils/currentRankings');
 const { optionalSheet } = require('../utils/sheetCache');
 const { getSeasonResults, recordFor, scoreLine, weekLabel } = require('../utils/seasonResults');
 const { card, listFields } = require('../utils/cards');
 const { beginView, buttons } = require('../utils/navigation');
-
-function formatStrength(sos) {
-  if (!sos) return 'Pending until opponents have played other teams.';
-  const overall = `**#${sos.rank}** nationally  ·  **${sos.pct.toFixed(3)}**`;
-  const direct = `**${sos.owp.toFixed(3)}** (${sos.record.text})`;
-  if (sos.oowp == null) {
-    return `${overall}\nOpponents only  ·  ${direct}\nOpponents’ opponents  ·  Pending`;
-  }
-  return [
-    overall,
-    `⅔  Opponents  ·  ${direct}`,
-    `⅓  Opponents’ opponents  ·  **${sos.oowp.toFixed(3)}**`,
-  ].join('\n');
-}
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -41,11 +27,15 @@ module.exports = {
       : 'Pass a team or link your school with `/iam coach:<your name>`.');
 
     const results = getSeasonResults(league);
-    const { games, record, sos } = results.get(Number(team.tid));
+    const { games, record } = results.get(Number(team.tid));
     const season = getCurrentSeason(league);
     if (!games.length) return respond(`**${team.abbrev}** has no completed games in ${season} yet.`);
 
-    const poll = await optionalSheet(fetchCurrentRankings());
+    const [poll, schedules] = await Promise.all([
+      optionalSheet(fetchCurrentRankings()),
+      fetchSosRankings(league),
+    ]);
+    const sos = schedules.find(entry => entry.team.tid === team.tid)?.rank;
     const hasPoll = !!poll?.entries?.length;
     const rank = findRankForTeam(poll?.entries, team);
     const finals = games.map(game => ({
@@ -70,14 +60,14 @@ module.exports = {
       .setTitle(`${rank ? `#${rank}  ` : ''}${getTeamName(team)} (${team.abbrev})`)
       .setDescription(summary.join('  ·  '))
       .addFields(
-        { name: 'Strength of schedule', value: formatStrength(sos) },
+        { name: 'Strength of schedule', value: sos ? `**#${sos}** nationally` : 'League SOS rank unavailable' },
         { name: 'Ranked wins', value: hasPoll ? rankedWins.map(opponent).join(', ') || 'None' : 'Poll unavailable', inline: true },
         { name: 'Losses to teams below .500', value: badLosses.map(opponent).join(', ') || 'None', inline: true },
         ...listFields('Results  ·  Current opponent records', lines),
       )
       .setFooter({ text: hasPoll
-        ? `Rankings use the current Top 25 (${poll.label}). SOS excludes games against ${team.abbrev}.`
-        : `Rankings unavailable. SOS excludes games against ${team.abbrev}.` });
+        ? `Current Top 25 (${poll.label})  •  SOS from the league rankings sheet`
+        : 'Top 25 unavailable  •  SOS from the league rankings sheet' });
     return respond({ embeds: [embed], components: buttons('team', 'resume', team.abbrev, interaction.user.id) });
   },
 };

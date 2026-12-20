@@ -1,8 +1,7 @@
 const {
   getCurrentSeason, shouldIgnoreGame, buildGameDayWeekMap, getGameWeek,
-  formatRecord, addCompetitionRanks,
+  formatRecord,
 } = require('./data');
-const { recordPct } = require('./conferenceTiebreakers');
 const { getWeekLabel } = require('./weekLabels');
 
 // A new weekly export has its own index. Poll data can change independently.
@@ -26,43 +25,12 @@ function weekLabel(game) {
   return game.week ? getWeekLabel(game.week).replace(/^Week /, 'W') : 'Week ?';
 }
 
-// Each meeting contributes one opponent record, excluding all head-to-head
-// games. At the second level, also remove the school whose SOS we're scoring
-// from both the schedule and the records so its results can't feed back in.
-function opponentWinPct(rows, row, excludedTeam) {
-  const games = row.games.flatMap(({ opponent }) => {
-    if (opponent === excludedTeam) return [];
-    return rows.get(Number(opponent.tid)).games.filter(game =>
-      game.opponent !== row.team && game.opponent !== excludedTeam
-    );
-  });
-  if (!games.length) return null;
-  const record = recordFor(games);
-  return { record, pct: recordPct(record.wins, record.losses, record.ties) };
-}
-
-function scheduleStrength(rows, row) {
-  const direct = opponentWinPct(rows, row);
-  if (!direct) return null;
-
-  // Average the opponents' own schedule percentages, skipping empty samples.
-  const percentages = row.games.map(({ opponent }) =>
-    opponentWinPct(rows, rows.get(Number(opponent.tid)), row.team)?.pct
-  ).filter(pct => pct != null);
-  const owp = direct.pct;
-  const oowp = percentages.length
-    ? percentages.reduce((total, pct) => total + pct, 0) / percentages.length
-    : null;
-  const pct = oowp == null ? owp : (2 * owp + oowp) / 3;
-  return { record: direct.record, owp, oowp, pct };
-}
-
 function getSeasonResults(league) {
   if (indexes.has(league)) return indexes.get(league);
 
   const rows = new Map();
   for (const team of league.teams) {
-    if (!team.disabled) rows.set(Number(team.tid), { team, games: [], sos: null });
+    if (!team.disabled) rows.set(Number(team.tid), { team, games: [] });
   }
   const season = getCurrentSeason(league);
   const finals = (league.games || []).filter(game => {
@@ -82,17 +50,9 @@ function getSeasonResults(league) {
     }
   }
 
-  const schedules = [];
   for (const row of rows.values()) {
     row.games.sort((a, b) => a.week - b.week);
     row.record = recordFor(row.games);
-    row.sos = scheduleStrength(rows, row);
-    if (row.sos) schedules.push(row);
-  }
-  schedules.sort((a, b) => b.sos.pct - a.sos.pct);
-  // Ignore floating-point summation noise when two schedules tie.
-  for (const { sos, rank } of addCompetitionRanks(schedules, row => row.sos.pct.toFixed(12))) {
-    sos.rank = rank;
   }
   indexes.set(league, rows);
   return rows;

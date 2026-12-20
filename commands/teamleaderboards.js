@@ -4,7 +4,8 @@
 
 const { card, rankTag, palette } = require('../utils/cards');
 const { SlashCommandBuilder } = require('discord.js');
-const { getLatestLeagueData, getTeamLeaderboards } = require('../utils/data');
+const { getLatestLeagueData, getTeamLeaderboards, getTeamName } = require('../utils/data');
+const { fetchSosRankings } = require('../utils/currentRankings');
 
 const CATEGORY_MAP = {
   passing_offense: { label: 'Passing Offense', unit: 'Yards per game' },
@@ -16,6 +17,7 @@ const CATEGORY_MAP = {
   rushing_defense: { label: 'Rushing Defense', unit: 'Yards per game allowed' },
   total_defense: { label: 'Total Defense', unit: 'Yards per game allowed' },
   scoring_defense: { label: 'Scoring Defense', unit: 'Points per game allowed' },
+  sos: { label: 'Strength of Schedule (SOS)', unit: 'League SOS rankings  •  Top 10 including ties' },
 };
 
 module.exports = {
@@ -27,16 +29,7 @@ module.exports = {
         .setName('stat')
         .setDescription('Team leaderboard category')
         .setRequired(true)
-        .addChoices(
-          { name: 'Passing Offense', value: 'passing_offense' },
-          { name: 'Rushing Offense', value: 'rushing_offense' },
-          { name: 'Total Offense', value: 'total_offense' },
-          { name: 'Scoring Offense', value: 'scoring_offense' },
-          { name: 'Passing Defense', value: 'passing_defense' },
-          { name: 'Rushing Defense', value: 'rushing_defense' },
-          { name: 'Total Defense', value: 'total_defense' },
-          { name: 'Scoring Defense', value: 'scoring_defense' }
-        )
+        .addChoices(...Object.entries(CATEGORY_MAP).map(([value, { label }]) => ({ name: label, value })))
     ),
 
   async execute(interaction) {
@@ -54,18 +47,23 @@ module.exports = {
       return interaction.editReply('❌ Unknown leaderboard category.');
     }
 
-    const rows = getTeamLeaderboards(leagueData, stat, 10);
-
-    if (!rows.length) {
-      return interaction.editReply(`No team data found for **${meta.label}**.`);
+    let lines;
+    if (stat === 'sos') {
+      const rankings = await fetchSosRankings(leagueData);
+      lines = rankings.filter(row => row.rank <= 10).map(({ rank, team }) =>
+        `${rankTag(rank)}  **${getTeamName(team)}** (${team.abbrev})`
+      );
+      if (!lines.length) return interaction.editReply('League SOS rankings are currently unavailable.');
+    } else {
+      const rows = getTeamLeaderboards(leagueData, stat, 10);
+      if (!rows.length) return interaction.editReply(`No team data found for **${meta.label}**.`);
+      lines = rows.map((row) =>
+        `${rankTag(row.rank)}  **${row.team}** (${row.abbrev}) — **${row.value.toFixed(1)}**`
+      );
     }
 
-    const lines = rows.map((row) =>
-      `${rankTag(row.rank)}  **${row.team}** (${row.abbrev}) — **${row.value.toFixed(1)}**`
-    );
-
     const embed = card('Team leaders', { season: leagueData.gameAttributes?.season, color: palette.gold })
-      .setTitle(`${meta.label}`)
+      .setTitle(meta.label)
       .setDescription(lines.join('\n'))
       .setFooter({ text: meta.unit });
 

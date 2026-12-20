@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const data = require('../utils/data');
 const userMap = require('../utils/userMap');
 const rankings = require('../utils/currentRankings');
+const { invalidateSheetCache } = require('../utils/sheetCache');
 const { getSeasonResults, commonOpponents, weekLabel } = require('../utils/seasonResults');
 
 const teams = [
@@ -47,55 +48,6 @@ test('season index counts current finals, sorts by week and follows export repla
   assert.equal(weekLabel(next.get(0).games.at(-1)), 'National Championship');
 });
 
-test('SOS weights each meeting, excludes all head-to-head scores and gives half credit for ties', () => {
-  const row = getSeasonResults(league).get(0);
-  assert.equal(row.sos.record.text, '5-3-3');
-  assert.equal(row.sos.owp, 6.5 / 11);
-  // Ohio State (.500) counts twice, BC and Pitt are .500, and VT is 1.000.
-  assert.equal(row.sos.oowp, 0.6);
-  assert.equal(row.sos.pct, (2 * (6.5 / 11) + 0.6) / 3);
-
-  const reversed = league.games.map(g => g.teams.some(side => side.tid === 0)
-    ? { ...g, teams: g.teams.map((side, i) => ({ ...side, pts: g.teams[1 - i].pts })) }
-    : g);
-  const { owp, oowp } = getSeasonResults({ ...league, games: reversed }).get(0).sos;
-  assert.equal(owp, row.sos.owp);
-  assert.equal(oowp, row.sos.oowp);
-});
-
-test('opponents’ opponents break an OWP tie and can reverse the national order', () => {
-  const games = [
-    game(1, 0, 1, 10, 0), game(1, 2, 3, 10, 0),
-    game(2, 1, 4, 10, 0), game(2, 3, 20, 10, 0),
-  ];
-  // Only the result between the two second-level opponents changes.
-  for (const [winner, loser, tougher, easier] of [[4, 20, 0, 2], [20, 4, 2, 0]]) {
-    const rows = getSeasonResults({ ...league, games: [...games, game(3, winner, loser, 7, 0)] });
-    const high = rows.get(tougher).sos;
-    const low = rows.get(easier).sos;
-    assert.equal(high.owp, 1);
-    assert.equal(low.owp, 1);
-    assert.equal(high.oowp, 1);
-    assert.equal(low.oowp, 0);
-    assert.equal(high.pct, 1);
-    assert.equal(low.pct, 2 / 3);
-    assert(high.rank < low.rank);
-  }
-});
-
-test('early SOS waits for OWP and ranks by OWP alone when OOWP is unavailable', () => {
-  const early = getSeasonResults({ ...league, games: [game(1, 0, 1, 7, 0)] });
-  assert.equal(early.get(0).sos, null);
-  const tied = getSeasonResults({ ...league, games: [
-    game(1, 0, 1, 10, 0), game(2, 2, 1, 7, 3), game(3, 3, 1, 14, 17),
-  ] });
-  assert.equal(tied.get(0).sos.oowp, null);
-  assert.equal(tied.get(0).sos.pct, 0.5);
-  assert.equal(tied.get(0).sos.rank, 1);
-  assert.equal(tied.get(2).sos.rank, 1);
-  assert.equal(tied.get(3).sos.rank, 3);
-});
-
 test('shared opponents group every rematch once per side and exclude head-to-head games', () => {
   const next = getSeasonResults({ ...league, games: [...league.games, game(14, 1, 2, 21, 20)] });
   const shared = commonOpponents(next.get(0), next.get(1));
@@ -104,12 +56,24 @@ test('shared opponents group every rematch once per side and exclude head-to-hea
   ]);
 });
 
-function load(t, { loaded = league, linked = teams[0], current = poll } = {}) {
+// Easy Display D:M. Poll order and average rank differ from the SoS column.
+const sheet = [
+  'Teams,Average Rank,#1 Votes,Top 5 Votes,Top 10 Votes,W,L,Conference,Conference,SoS',
+  'West Virginia,1.83,4,6,6,5,1,,B12,49',
+  'Pitt,2.17,2,6,6,5,1,,ACC,10',
+  'Ohio State,4.00,0,5,6,4,2,,B10,1',
+  'BC,4.17,0,5,6,4,2,,ACC,10',
+].join('\n');
+
+function load(t, { loaded = league, linked = teams[0], current = poll, csv = sheet } = {}) {
+  invalidateSheetCache();
+  t.after(() => invalidateSheetCache());
+  const fetchSheet = t.mock.method(globalThis, 'fetch', async () => new Response(csv));
   t.mock.method(data, 'getLatestLeagueData', async () => loaded);
   const coach = t.mock.method(userMap, 'getUserTeam', async () => linked);
   const fetchPoll = t.mock.method(rankings, 'fetchCurrentRankings', async () => current);
   const commands = {};
-  for (const name of ['resume', 'commonopponents']) {
+  for (const name of ['resume', 'commonopponents', 'teamleaderboards']) {
     const path = require.resolve(`../commands/${name}`);
     delete require.cache[path];
     commands[name] = require(path);
@@ -127,7 +91,7 @@ function load(t, { loaded = league, linked = teams[0], current = poll } = {}) {
     assert.equal(deferred, navigation?.update ? 'update' : 'reply');
     return reply;
   }
-  return { run, coach, fetchPoll, commands };
+  return { run, coach, fetchPoll, fetchSheet, commands };
 }
 
 test('résumé uses the linked team, current poll, full opponent records and the team buttons', async t => {
@@ -138,9 +102,7 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.match(embed.title, /#5 .*West Virginia/);
   assert.match(embed.description, /2-1-2.*1-0-1.*winning teams.*1-0-1.*Top 25/);
   assert.match(embed.footer.text, /Week 12/);
-  assert.match(embed.fields[0].value, /nationally.*0\.594/);
-  assert.match(embed.fields[0].value, /⅔.*Opponents.*0\.591.*5-3-3/);
-  assert.match(embed.fields[0].value, /⅓.*Opponents’ opponents.*0\.600/);
+  assert.equal(embed.fields[0].value, '**#49** nationally');
   assert.equal(embed.fields[1].value, '#2 tOSU');
   assert.equal(embed.fields[2].value, 'BC');
   assert.match(embed.fields[3].value, /L 17–21.*BC \(1-2\)/);
@@ -152,24 +114,81 @@ test('résumé uses the linked team, current poll, full opponent records and the
   assert.equal(coach.mock.callCount(), 1);
 });
 
-test('résumé labels provisional SOS when a second-level sample is missing', async t => {
-  const loaded = { ...league, games: [game(1, 0, 1, 7, 0), game(2, 1, 2, 3, 10)] };
-  const { run } = load(t, { loaded });
+test('SOS leaderboard and résumé share one Easy Display lookup and preserve the sheet ranks', async t => {
+  const { run, commands, fetchSheet } = load(t);
+  const { choices } = commands.teamleaderboards.data.toJSON().options[0];
+  assert.equal(choices.length, 9);
+  assert(choices.some(c => c.value === 'sos' && c.name.includes('SOS')));
+  const [leaders, resume] = await Promise.all([
+    run('teamleaderboards', { stat: 'sos' }), run('resume', { team: 'PITT' }),
+  ]);
+  assert.equal(fetchSheet.mock.callCount(), 1);
+  const url = new URL(fetchSheet.mock.calls[0].arguments[0]);
+  assert(url.pathname.includes(rankings.CURRENT_RANKINGS_SHEET_ID));
+  assert.equal(url.searchParams.get('gid'), '1532092782');
+  assert.equal(url.searchParams.get('range'), 'D1:M102');
+  assert.equal(url.searchParams.get('headers'), '1');
+  assert.equal(resume.embeds[0].toJSON().fields[0].value, '**#10** nationally');
+  const lines = leaders.embeds[0].toJSON().description.split('\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^` 1`.*Ohio State/);
+  assert.match(lines[1], /^`10`.*Pittsburgh/);
+  assert.match(lines[2], /^`10`.*Boston College/);
+  fetchSheet.mock.mockImplementation(async () => new Response(sheet.replace('B12,49', 'B12,9')));
+  invalidateSheetCache();
+  const refreshed = await run('resume');
+  assert.equal(refreshed.embeds[0].toJSON().fields[0].value, '**#9** nationally');
+});
+
+test('SOS skips invalid ranks, duplicate aliases, ambiguous schools and inactive teams', async t => {
+  load(t, { csv: [
+    'Teams,SoS', 'West Virginia,#N/A', 'BC,0', 'VT,', 'Ohio State,2.5',
+    'Tigers,3', 'OLD,1', 'Pitt,100', 'Pittsburgh,100',
+  ].join('\n') });
+  assert.deepEqual(await rankings.fetchSosRankings(league), [{ team: teams[1], rank: 100 }]);
+});
+
+test('missing SOS cannot substitute a poll rank or a locally calculated rank', async t => {
+  const { run, fetchSheet } = load(t, { csv: 'Teams,Average Rank,SoR\nWest Virginia,2,1' });
   const embed = (await run('resume')).embeds[0].toJSON();
-  assert.match(embed.fields[0].value, /Opponents only.*0\.000/);
-  assert.match(embed.fields[0].value, /Opponents’ opponents.*Pending/);
+  assert.match(embed.fields[0].value, /unavailable/);
+  assert.match(embed.title, /#5 .*West Virginia/);
+  assert.equal(embed.fields[1].value, '#2 tOSU');
+  invalidateSheetCache();
+  fetchSheet.mock.mockImplementation(async () => new Response('', { status: 503 }));
+  t.mock.method(console, 'warn', () => {});
+  assert.match(await run('teamleaderboards', { stat: 'sos' }), /SOS.*unavailable/);
+  assert.match((await run('resume')).embeds[0].toJSON().fields[0].value, /unavailable/);
+});
+
+test('offense and defense leaderboards keep per-game values without requesting a sheet', async t => {
+  const loaded = { ...league, teams: [{
+    ...teams[0], seasons: [{ season: 2064 }],
+    stats: [{ season: 2064, playoffs: false, gp: 2, pts: 51, oppPts: 23, pssYds: 400,
+      rusYds: 200, oppPssYds: 300, oppRusYds: 100 }],
+  }] };
+  const { run, fetchSheet } = load(t, { loaded });
+  for (const [stat, value] of Object.entries({
+    passing_offense: 200, rushing_offense: 100, total_offense: 300, scoring_offense: 25.5,
+    passing_defense: 150, rushing_defense: 50, total_defense: 200, scoring_defense: 11.5,
+  })) {
+    const reply = await run('teamleaderboards', { stat });
+    assert(reply.embeds[0].toJSON().description.endsWith(`**${value.toFixed(1)}**`));
+  }
+  assert.equal(fetchSheet.mock.callCount(), 0);
 });
 
 test('missing poll leaves ranked results unknown and the rest of the résumé available', async t => {
   const { run } = load(t, { current: { label: '', entries: [] } });
   const embed = (await run('resume', { team: 'wvu' })).embeds[0].toJSON();
   assert.match(embed.description, /2-1-2.*Top 25 unavailable/);
+  assert.equal(embed.fields[0].value, '**#49** nationally');
   assert.match(embed.fields[1].value, /unavailable/);
   assert.equal(embed.fields[2].value, 'BC');
 });
 
 test('comparison uses per-game margins and either two explicit schools or a linked second school', async t => {
-  const { run, coach, fetchPoll, commands } = load(t);
+  const { run, coach, fetchPoll, fetchSheet, commands } = load(t);
   const options = commands.commonopponents.data.toJSON().options;
   assert.deepEqual(options.map(o => [o.name, o.required]), [['team1', true], ['team2', false]]);
   const reply = await run('commonopponents', { team1: 'west virginia', team2: 'pitt' });
@@ -181,6 +200,7 @@ test('comparison uses per-game margins and either two explicit schools or a link
   assert.match(embed.fields[2].value, /WVU.*W 24–10.*T 21–21.*PITT.*L 3–13/);
   const linked = await run('commonopponents', { team1: 'Pittsburgh' });
   assert.match(linked.embeds[0].toJSON().title, /PITT.*WVU/);
+  assert.equal(fetchSheet.mock.callCount(), 0);
   assert.equal(coach.mock.callCount(), 1);
   assert.equal(fetchPoll.mock.callCount(), 0);
 });
@@ -198,9 +218,9 @@ test('unlinked users, ambiguous or inactive schools and empty results get action
   assert.equal(fetchPoll.mock.callCount(), 0);
 });
 
-test('both commands handle a missing weekly export before coach or poll lookups', async t => {
+test('commands handle a missing weekly export before coach or poll lookups', async t => {
   const { run, fetchPoll, coach } = load(t, { loaded: null });
-  for (const name of ['resume', 'commonopponents']) assert.match(await run(name), /loadweek/);
+  for (const name of ['resume', 'commonopponents', 'teamleaderboards']) assert.match(await run(name), /No league data/);
   assert.equal(fetchPoll.mock.callCount(), 0);
   assert.equal(coach.mock.callCount(), 0);
 });

@@ -189,7 +189,7 @@ The bot keeps the two newest full exports on disk. At login, a worker prepares t
 | `/standings [conference]` | Conference standings and championship game qualification |
 | `/teamstats [team]` | Full stats, offense/defense ranks, recruiting snapshot |
 | `/resume [team]` | Playoff résumé with strength of schedule, ranked wins, losses to teams below .500 and opponent records |
-| `/teamleaderboards <stat>` | Top 10 team stat leaderboards |
+| `/teamleaderboards <stat>` | Top 10 offense, defense and strength of schedule (SOS) rankings |
 | `/teamschedule [team] [year]` | Current season, historical H2H schedules, or future OOC/TBD schedule view |
 | `/playerleaders <stat>` | Top 10 players in any stat category |
 | `/playerpage <player>` | Full player profile, ratings, stats |
@@ -224,16 +224,12 @@ that school's record and average point differential, including rematches.
 include every final. A winning team has more wins than losses, and a team
 below .500 has more losses than wins.
 
-Strength of schedule (SOS) uses **⅔ opponents' winning percentage (OWP) +
-⅓ opponents' opponents' winning percentage (OOWP)**. OWP pools the opponents'
-records in their other games. OOWP averages each opponent's own OWP.
-Both calculations exclude all games involving the evaluated school. Each
-opponent's OWP also excludes games against that opponent. Rematches count
-once per meeting and ties count as half a win.
-
-The average skips opponents with no eligible games. Early in the season,
-SOS uses OWP alone until OOWP is available. The rank stays pending if
-there are no eligible games for OWP.
+`/resume` and `/teamleaderboards stat:sos` read strength of schedule from
+the [league rankings sheet](https://docs.google.com/spreadsheets/d/1wkDFvkKurASGuRu_QeOTyb7nfORrTFqtV0OWxnWtfxY/edit#gid=1532092782).
+The Easy Display tab lists school names in column D and SOS ranks in column M.
+The leaderboard includes all schools ranked 1–10, including ties. If the sheet
+or a school's rank is missing, the bot marks SOS unavailable. The rest of the
+résumé stays available.
 
 ### Coach Tools
 

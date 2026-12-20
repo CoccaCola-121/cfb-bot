@@ -32,7 +32,7 @@ const sections = {
       ['standings [conference]', 'See the race for the top two spots.'],
       ['confoverview [conference]', 'Conference leaders and averages.'],
       ['clinchscenarios [conference]', 'See who can lock up a championship berth.'],
-      ['teamleaderboards <stat>', 'Top teams by stat.'],
+      ['teamleaderboards <stat>', 'Top 10 in offense, defense or strength of schedule (SOS).'],
       ['playerleaders <stat>', 'Individual stat leaders.'],
       ['playerpage <player> [team]', 'Profile, ratings and season stats.'],
       ['proghistory <player> [team]', 'Year-by-year rating changes.'],
